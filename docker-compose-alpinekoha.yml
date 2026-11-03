@@ -4,6 +4,7 @@ services:
     command:
       - "--sql-mode=${DB_SQL_MODE:-STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION}"
       - "--ssl=ON"
+      - "--require-secure-transport=${KOHA_DB_REQUIRE_TLS:-ON}"
     environment:
       MYSQL_ROOT_PASSWORD: ${KOHA_DB_ROOT_PASSWORD:?KOHA_DB_ROOT_PASSWORD must be set}
       MYSQL_DATABASE: koha_${KOHA_INSTANCE:-kohadev}

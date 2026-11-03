@@ -1,16 +1,16 @@
-# 2026-10-31 — Session suspension note (G6 closed, G7 in progress)
+# 2026-11-03 — Session suspension note (G6 closed, G7 in progress)
 
 ## Status at suspension
 | Gate | State | Commit |
 |---|---|---|
 | G5 backup and recovery | PASS (isolated rehearsal) | `18c2e43` |
 | G6 volume identity and cutover | PASS (isolated rehearsal) | `42105c9` |
-| G7 security and operations | PARTIAL, work **uncommitted** | none |
+| G7 security and operations | PARTIAL | implementation recorded in `21f3cea` |
 | G8, G9 | Open | none |
 
-Nothing has been pushed. No containers, volumes or networks from the rehearsals remain. `koha-docker-db-1`, its volume and the G4 candidate image `koha-alpine-g4:26.06.00.003-c355bb8` are untouched.
+Correction on resume (2026-11-03): at this point the G7 implementation had already been committed as `21f3cea`; `phase` and its `origin/phase` tracking ref both pointed to that commit. The original uncommitted-status line below reflects the state before that commit. `koha-docker-db-1`, its volume and the G4 candidate image `koha-alpine-g4:26.06.00.003-c355bb8` remain protected and untouched.
 
-## Uncommitted G7 changes
+## G7 implementation recorded in `21f3cea`
 - `stack-alpine.sh`:
   - `reject_demo_credentials`: prod mode refuses `demo-*`, `change_me*`, `password` and `koha`. Override: `KOHA_ALLOW_DEMO_CREDENTIALS=yes`.
   - Prod startup banner no longer prints the staff password.
@@ -23,20 +23,17 @@ Nothing has been pushed. No containers, volumes or networks from the rehearsals 
 ## Owner clarification
 The credentials in tracked env files are public demo defaults for test sessions, not secrets. G7's secret criteria apply to a real production deployment with its own untracked env file.
 
-## Open decisions and work for G7
-1. **Koha to MariaDB TLS.** The image's `DBD::mysql` 4.052 is linked against MariaDB Connector/C and rejects `mysql_ssl=1` ("Enforcing SSL encryption is not supported"). Options:
-   - rebuild `DBD::mysql` against MySQL client libraries;
-   - move to `DBD::MariaDB` and patch Koha;
-   - accept plaintext on the private `kohanet` bridge for a single-host deployment.
-   Do not set `require_secure_transport=ON` until a TLS-capable driver is in place. It would break Koha.
-2. Move the CA private key out of the mounted TLS directory, and tighten key file modes (currently 0644).
-3. Add log rotation (`logging` options) to the compose files.
-4. Check OpenSearch TLS and client authentication on a live endpoint.
-5. Owner inputs: monitoring target, alert ownership, retention and capacity numbers, and the base and service image update policy and owner.
-6. Rebuild the image to carry the `run.sh` change, then re-verify.
+## G7 progress and remaining work
+1. **MariaDB TLS route implemented and rehearsed:** preserve Koha source and patch pinned DBD::mysql 4.052 for Alpine's MariaDB Connector/C. The repository `dev-runtime` image built; the fresh-volume project `koha-g7-mariadb-tls-rehearsal` reached healthy status, returned HTTP 200 on both local endpoints, and contained the Koha systempreferences table. The app DB session reported `TLS_AES_256_GCM_SHA384`; plaintext was rejected. The driver prototype also rejected a missing required client certificate, wrong hostname, and wrong CA. The pinned production target remains unbuilt; do not use the old G4 candidate with `KOHA_DB_REQUIRE_TLS=ON`.
+2. The Dockerfile pins the source tarball and verifies its SHA-512 before applying the patch. Compose defaults enable client TLS and server-enforced TLS; `stack-alpine.sh` rejects inconsistent settings and requires TLS in production.
+3. Move the CA private key out of the mounted TLS directory and tighten key file modes (currently 0644).
+4. Add log rotation (`logging` options) to the compose files.
+5. OpenSearch TLS and client authentication were checked on a disposable isolated one-node endpoint: trusted CA plus admin client certificate returned 200, no client certificate returned 401, and a wrong CA failed verification. The live multi-node deployment remains untested.
+6. Owner inputs remain: monitoring target, alert ownership, retention and capacity numbers, and base/service image update policy and owner.
+7. Build and validate `prod-runtime` at an owner-approved pinned Koha release/ref, then verify its image tag/digest before production enforcement.
 
 ## Next steps
-Resolve the TLS decision, then finish items 2–6 and commit G7. After that, G8 (independent operator walkthrough) and G9 (owner sign-off).
+Address remaining operational ownership items and commit G7 when requested. After that, G8 (independent operator walkthrough) and G9 (owner sign-off).
 
 ## Reminders
 - Use isolated, disposable projects with fresh volumes. Never touch the source DB or the shared global networks `frontend`, `knonikl` and `opensearch-36_osearch`.

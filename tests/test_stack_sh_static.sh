@@ -93,7 +93,7 @@ assert_contains "volume identity command exists" 'volumes)'
 assert_contains "production refuses demo or placeholder credentials" 'reject_demo_credentials()'
 assert_contains "demo credential override is explicit" 'KOHA_ALLOW_DEMO_CREDENTIALS'
 assert_contains "production banner does not print the staff password" 'password from ${KOHA_ENV_FILE##*/}'
-assert_contains "production warns about the tracked demo CA key" 'ca-key.pem is tracked in Git'
+assert_contains "production warns about tracked demo MariaDB private keys" 'MariaDB demo private keys are tracked in Git'
 
 echo ""
 echo "1..${_N}"

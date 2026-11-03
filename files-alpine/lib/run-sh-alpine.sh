@@ -28,6 +28,7 @@ write_db_client_configs() {
             "${DB_HOST}" "${KOHA_DB_ROOT_PASSWORD}"
         if [ "${KOHA_DB_USE_TLS:-}" = "yes" ]; then
             printf 'ssl      = on\n'
+            printf 'ssl-verify-server-cert = on\n'
             [ -n "${KOHA_DB_TLS_CA_CERTIFICATE:-}" ]     && printf 'ssl-ca   = %s\n' "${KOHA_DB_TLS_CA_CERTIFICATE}" || true
             [ -n "${KOHA_DB_TLS_CLIENT_CERTIFICATE:-}" ] && printf 'ssl-cert = %s\n' "${KOHA_DB_TLS_CLIENT_CERTIFICATE}" || true
             [ -n "${KOHA_DB_TLS_CLIENT_KEY:-}" ]         && printf 'ssl-key  = %s\n' "${KOHA_DB_TLS_CLIENT_KEY}" || true
@@ -43,6 +44,7 @@ write_db_client_configs() {
             "${DB_HOST}" "${DB_USER}" "${DB_PASS}"
         if [ "${KOHA_DB_USE_TLS:-}" = "yes" ]; then
             printf 'ssl      = on\n'
+            printf 'ssl-verify-server-cert = on\n'
             [ -n "${KOHA_DB_TLS_CA_CERTIFICATE:-}" ]     && printf 'ssl-ca   = %s\n' "${KOHA_DB_TLS_CA_CERTIFICATE}" || true
             [ -n "${KOHA_DB_TLS_CLIENT_CERTIFICATE:-}" ] && printf 'ssl-cert = %s\n' "${KOHA_DB_TLS_CLIENT_CERTIFICATE}" || true
             [ -n "${KOHA_DB_TLS_CLIENT_KEY:-}" ]         && printf 'ssl-key  = %s\n' "${KOHA_DB_TLS_CLIENT_KEY}" || true

@@ -54,8 +54,19 @@ RUN apk add --no-cache perl perl-cgi perl-cgi-session perl-dbd-mysql perl-dbi ap
 RUN apk add --no-cache --virtual .yaz-build-deps build-base wget libxslt-dev libxml2-dev openssl-dev zlib-dev icu-dev readline-dev libedit-dev && wget -q https://ftp.indexdata.com/pub/yaz/yaz-5.34.0.tar.gz -O /tmp/yaz.tar.gz && tar xzf /tmp/yaz.tar.gz -C /tmp && cd /tmp/yaz-5.34.0 && ./configure --prefix=/usr >/dev/null && make -j$(nproc) >/dev/null && make install >/dev/null && cd / && rm -rf /tmp/yaz* && apk del .yaz-build-deps && apk add --no-cache libxslt libxml2 openssl icu readline libedit
 FROM base AS builder
 RUN apk add --no-cache perl-app-cpanminus perl-local-lib mariadb-dev git \
-    && apk add --no-cache --virtual .build-deps build-base perl-dev linux-headers openssl-dev zlib-dev expat-dev libxml2-dev libxslt-dev icu-dev fribidi-dev gd-dev libpng-dev freetype-dev libjpeg-turbo-dev libwebp-dev libzip-dev yaml-dev curl
+    && apk add --no-cache --virtual .build-deps build-base perl-dev perl-devel-checklib linux-headers openssl-dev zlib-dev expat-dev libxml2-dev libxslt-dev icu-dev fribidi-dev gd-dev libpng-dev freetype-dev libjpeg-turbo-dev libwebp-dev libzip-dev yaml-dev curl
 RUN curl -L https://cpanmin.us | perl - --self-upgrade
+COPY patches/DBD-mysql-mariadb-connector-tls.patch /tmp/DBD-mysql-mariadb-connector-tls.patch
+RUN set -eux; \
+    curl -fsSL https://cpan.metacpan.org/authors/id/D/DV/DVEEDEN/DBD-mysql-4.052.tar.gz -o /tmp/DBD-mysql-4.052.tar.gz; \
+    echo "7dd04209e656cc0221a757fa79bb979f4baf7834c2235b43754346792b416db7886df2907376b0c40f2def567d7c3ec153266ab5d57beb01f4eb2613a7467619  /tmp/DBD-mysql-4.052.tar.gz" | sha512sum -c -; \
+    tar -xzf /tmp/DBD-mysql-4.052.tar.gz -C /tmp; \
+    cd /tmp/DBD-mysql-4.052; \
+    patch -p1 < /tmp/DBD-mysql-mariadb-connector-tls.patch; \
+    PERL_MM_USE_DEFAULT=1 perl Makefile.PL INSTALL_BASE=/opt/koha-perl; \
+    make -j"$(nproc)"; \
+    make install; \
+    rm -rf /tmp/DBD-mysql-4.052 /tmp/DBD-mysql-4.052.tar.gz /tmp/DBD-mysql-mariadb-connector-tls.patch
 RUN cpanm --notest --local-lib=/opt/koha-perl Crypt::SysRandom
 RUN cpanm --notest --local-lib=/opt/koha-perl Modern::Perl Log::Log4perl Plack Starman Starlet CGI CGI::Session CGI::Compile CGI::Emulate::PSGI DBI DBD::SQLite Mojolicious
 COPY scripts/install-koha-perl-dependencies.sh /usr/local/bin/install-koha-perl-dependencies.sh

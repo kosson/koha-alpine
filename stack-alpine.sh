@@ -424,8 +424,11 @@ reject_demo_credentials() {
   if ((${#bad[@]})); then
     die "Production mode refuses demo/placeholder credentials (${bad[*]}) in ${KOHA_ENV_FILE}. Set unique values in an untracked env file, or KOHA_ALLOW_DEMO_CREDENTIALS=yes for a throwaway test."
   fi
-  if git -C "${SCRIPT_DIR}" ls-files --error-unmatch files-alpine/mariadb-ssl/ca-key.pem >/dev/null 2>&1; then
-    warn "files-alpine/mariadb-ssl/ca-key.pem is tracked in Git (public demo CA) and is mounted into the Koha container. Regenerate private TLS material (and keep the CA key out of the mounted directory) for production."
+  if git -C "${SCRIPT_DIR}" ls-files --error-unmatch \
+      files-alpine/mariadb-ssl/ca-key.pem \
+      files-alpine/mariadb-ssl/client-key.pem \
+      files-alpine/mariadb-ssl/server-key.pem >/dev/null 2>&1; then
+    warn "MariaDB demo private keys are tracked in Git and mounted into the Koha container. Regenerate production TLS material and keep the CA private key out of the mounted directory."
   fi
 }
 
@@ -445,6 +448,22 @@ check_prereqs() {
   [[ -n "$(_env_val "${KOHA_ENV_FILE}" KOHA_RABBITMQ_PASS "")" ]] || die "KOHA_RABBITMQ_PASS must be set in ${KOHA_ENV_FILE}"
   [[ -n "${KOHA_PASS}" || -n "$(_env_val "${KOHA_ENV_FILE}" KOHA_ADMIN_PASS "")" ]] \
     || die "KOHA_PASS or KOHA_ADMIN_PASS must be set in ${KOHA_ENV_FILE}"
+  local db_tls_use db_tls_require
+  db_tls_use="$(echo "$(_env_val "${KOHA_ENV_FILE}" KOHA_DB_USE_TLS yes)" | tr '[:upper:]' '[:lower:]')"
+  db_tls_require="$(echo "$(_env_val "${KOHA_ENV_FILE}" KOHA_DB_REQUIRE_TLS ON)" | tr '[:upper:]' '[:lower:]')"
+  [[ "${db_tls_use}" == "yes" || "${db_tls_use}" == "no" ]] \
+    || die "KOHA_DB_USE_TLS must be yes or no."
+  [[ "${db_tls_require}" == "on" || "${db_tls_require}" == "off" ]] \
+    || die "KOHA_DB_REQUIRE_TLS must be ON or OFF."
+  if [[ "${db_tls_use}" == "yes" && "${db_tls_require}" != "on" ]]; then
+    die "KOHA_DB_USE_TLS=yes requires KOHA_DB_REQUIRE_TLS=ON; otherwise MariaDB Connector/C may fall back to plaintext."
+  fi
+  if [[ "${db_tls_use}" != "yes" && "${db_tls_require}" == "on" ]]; then
+    die "KOHA_DB_REQUIRE_TLS=ON requires KOHA_DB_USE_TLS=yes."
+  fi
+  if [[ "${KOHA_IMAGE_MODE}" == "prod" && "${db_tls_use}" != "yes" ]]; then
+    die "Production mode requires KOHA_DB_USE_TLS=yes and KOHA_DB_REQUIRE_TLS=ON."
+  fi
   if [[ "${KOHA_IMAGE_MODE}" == "prod" ]]; then
     [[ -f "${KOHA_COMPOSE_PROD_FILE}" ]] || die "docker-compose.prod.yml not found"
     reject_demo_credentials

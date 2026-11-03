@@ -1,0 +1,19 @@
+--- a/dbdimp.c
++++ b/dbdimp.c
+@@ -1928,6 +1928,10 @@
+ 	if ((svp = hv_fetch(hv, "mysql_ssl", 9, FALSE)) && *svp && SvTRUE(*svp))
+           {
+ 	    my_bool ssl_enforce = 1;
++	    /* MariaDB Connector/C lacks SSL_ENFORCE; Compose enforces TLS server-side. */
++#ifdef MARIADB_BASE_VERSION
++	    ssl_enforce = 0;
++#endif
+ #if defined(DBD_MYSQL_WITH_SSL) && !defined(DBD_MYSQL_EMBEDDED) && \
+     (defined(CLIENT_SSL) || (MYSQL_VERSION_ID >= 40000))
+ 	    char *client_key = NULL;
+@@ -1940,1 +1944,5 @@
+ 	    my_bool ssl_verify = 0;
++	    /* Koha supplies the CA but does not set DBD::mysql's verification attribute. */
++#ifdef MARIADB_BASE_VERSION
++	    ssl_verify = 1;
++#endif

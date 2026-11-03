@@ -149,6 +149,31 @@ commands as part of routine release or rollback.
 - In prod mode with `--no-fresh-db` the helper may log "bootstrap marker
   missing"; this is harmless, as the container decides by inspecting the DB.
 
+## Koha-to-MariaDB TLS
+
+The Compose defaults enable both `KOHA_DB_USE_TLS=yes` and
+`KOHA_DB_REQUIRE_TLS=ON`. The first makes Koha and its database clients use
+TLS; the second makes MariaDB reject plaintext TCP connections. Production
+mode refuses a configuration that disables TLS or allows a plaintext
+fallback. Development may disable both settings together for a deliberate
+local test.
+
+Alpine's `DBD::mysql` is linked against MariaDB Connector/C, which does not
+support the driver's `MYSQL_OPT_SSL_ENFORCE` option. The image build therefore
+uses the pinned DBD::mysql 4.052 source with the small patch in
+`patches/DBD-mysql-mariadb-connector-tls.patch`: for MariaDB Connector/C it
+requests TLS, verifies the server certificate using the configured CA, and
+lets the MariaDB server enforce transport security. The MariaDB command-line
+clients also verify the server certificate. This changes the Alpine image
+dependency, not Koha source.
+
+Build and deploy an image containing this driver patch before enforcing
+`KOHA_DB_REQUIRE_TLS=ON`; an older image can fail its Koha DB connection. Use a
+private CA/server certificate whose SAN matches the configured DB hostname,
+and keep all private keys out of Git and out of the application mount. The
+tracked TLS files are public test material only; production mode warns while
+they are tracked.
+
 ## Demo credentials versus production secrets
 
 `env/demo-credentials.env` holds public, non-secret demo passwords (all
