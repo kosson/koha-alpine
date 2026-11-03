@@ -45,6 +45,17 @@ for relative in tracked:
         lines = (root / path).read_text(errors="replace").splitlines()
     except OSError:
         continue
+    if path == Path("env/demo-credentials.env"):
+        for line in lines:
+            match = re.match(r"\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)", line)
+            if not match or not (secret_keys.search(match.group(1)) or match.group(1) == "ELASTIC_OPTIONS"):
+                continue
+            value = match.group(2).strip().strip("\"'")
+            required_prefix = "Demo-" if match.group(1) == "OPENSEARCH_INITIAL_ADMIN_PASSWORD" else "demo-"
+            if not value.startswith(required_prefix):
+                print(f"{relative}:{match.group(1)}")
+                bad = True
+        continue
     for line in lines:
         match = re.match(r"\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)", line)
         if match and (secret_keys.search(match.group(1)) or match.group(1) == "ELASTIC_OPTIONS"):

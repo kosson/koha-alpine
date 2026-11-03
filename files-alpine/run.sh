@@ -90,6 +90,11 @@ if ! getent passwd kohadev-koha >/dev/null 2>&1; then
   # -S: create a system user, -D: no password, -H: no home dir creation, -h: home dir path, -G: group, -s: shell
   adduser -S -D -H -h ${KOHA_HOME} -G kohadev-koha -s /bin/sh kohadev-koha
 fi
+# The DBI bootstrap runs as the site account, which needs the runtime group's TLS-key access.
+koha_runtime_gid="$(id -g kohadev)"
+if ! id -G kohadev-koha | tr ' ' '\n' | grep -Fxq -- "${koha_runtime_gid}"; then
+  addgroup kohadev-koha kohadev
+fi
 
 mkdir -p /etc/koha/sites/${KOHASITE} /var/log/koha/${KOHASITE} /var/run/koha/${KOHASITE} ${KOHA_HOME}/plugins /var/lock/koha/${KOHASITE} /var/lib/koha/${KOHASITE}/uploads /var/cache/koha/${KOHASITE} /var/lib/koha/${KOHASITE}/tmp /var/cache/koha/${KOHASITE}/templates
 [ -f /etc/koha/koha-conf-site.xml.in ] || cp ${KOHADEVBOX}/debian/templates/* /etc/koha/ 2>/dev/null || true

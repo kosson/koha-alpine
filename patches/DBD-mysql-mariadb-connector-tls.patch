@@ -1,6 +1,6 @@
 --- a/dbdimp.c
 +++ b/dbdimp.c
-@@ -1928,6 +1928,10 @@
+@@ -1928,16 +1928,24 @@
  	if ((svp = hv_fetch(hv, "mysql_ssl", 9, FALSE)) && *svp && SvTRUE(*svp))
            {
  	    my_bool ssl_enforce = 1;
@@ -11,9 +11,17 @@
  #if defined(DBD_MYSQL_WITH_SSL) && !defined(DBD_MYSQL_EMBEDDED) && \
      (defined(CLIENT_SSL) || (MYSQL_VERSION_ID >= 40000))
  	    char *client_key = NULL;
-@@ -1940,1 +1944,5 @@
+      char *client_cert = NULL;
+      char *ca_file = NULL;
+      char *ca_path = NULL;
+      char *cipher = NULL;
+      STRLEN lna;
+      unsigned int ssl_mode;
  	    my_bool ssl_verify = 0;
 +	    /* Koha supplies the CA but does not set DBD::mysql's verification attribute. */
 +#ifdef MARIADB_BASE_VERSION
 +	    ssl_verify = 1;
 +#endif
+   #if defined(HAVE_SSL_VERIFY)
+      my_bool ssl_verify_set = 0;
+   #endif

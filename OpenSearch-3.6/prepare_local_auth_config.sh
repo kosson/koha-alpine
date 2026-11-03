@@ -75,6 +75,17 @@ text, count = re.subn(
 )
 if count != 1:
     raise SystemExit("Expected exactly one opensearch.password entry in the local Dashboards config.")
+for key, value in {
+    "opensearch.ssl.certificate": "/usr/share/opensearch-dashboards/config/dashboards.pem",
+    "opensearch.ssl.key": "/usr/share/opensearch-dashboards/config/dashboards-key.pem",
+}.items():
+    text, count = re.subn(
+        rf"(?m)^{re.escape(key)}:.*$",
+        f"{key}: {value}",
+        text,
+    )
+    if count != 1:
+        raise SystemExit(f"Expected exactly one {key} entry in the local Dashboards config.")
 path.write_text(text)
 PY
 

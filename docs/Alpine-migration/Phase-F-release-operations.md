@@ -106,6 +106,12 @@ configuration files, database dump, and manifest use `0600` permissions; the
 staging subdirectories use `0700`. Restored environment files are also set to
 `0600`. Keep the containing backup directory access-controlled as well.
 
+The owner-approved operating policy is to create a host-local backup weekly and
+retain it for two weeks. The owner confirmed the helper's project-local
+`./backups/` directory as the destination. The helper is an operator-invoked
+command; this policy does not add a weekly scheduler or automatic two-week
+expiry. The operator starting Koha is responsible for running and checking it.
+
 ## Compose project names and persistent volumes
 
 Compose scopes named volumes by project. The production project name selected by
@@ -168,11 +174,44 @@ clients also verify the server certificate. This changes the Alpine image
 dependency, not Koha source.
 
 Build and deploy an image containing this driver patch before enforcing
-`KOHA_DB_REQUIRE_TLS=ON`; an older image can fail its Koha DB connection. Use a
-private CA/server certificate whose SAN matches the configured DB hostname,
-and keep all private keys out of Git and out of the application mount. The
-tracked TLS files are public test material only; production mode warns while
-they are tracked.
+`KOHA_DB_REQUIRE_TLS=ON`; an older image can fail its Koha DB connection.
+For production, set `KOHA_PROD_TLS_DIR` in the external `KOHA_ENV_FILE` to an
+absolute directory outside the repository. The production Compose file
+requires this setting, and `stack-alpine.sh` will not fall back to the local
+demo directory. It must contain only the runtime
+material `ca-cert.pem`, `server-cert.pem`, `server-key.pem`, `client-cert.pem`,
+and `client-key.pem`; keep `ca-key.pem` offline and do not copy it into this
+directory. The configured CA must be deployment-specific; the production helper
+rejects the repository's demo CA, repository-local directories, missing or
+symlinked files, invalid certificate chains, a server certificate without the
+`db` hostname, mismatched key/certificate pairs, and unsafe private-key
+ownership/modes.
+
+MariaDB receives only its CA certificate, server certificate and server key.
+Koha receives only its CA certificate, client certificate and client key; the
+CA signing key and server key are not mounted into the application container.
+For the default Docker UID mapping, set the runtime server key to `999:999`
+mode `0600` or `1000:999` mode `0640`. Set the client key to `1000:1000` or
+`root:1000`, mode `0640`: the Koha site account joins the image's `kohadev`
+group (GID 1000) so it can read the key without making it world-accessible.
+Keep the TLS directory non-world-writable and certificate files readable by
+the service containers. The tracked TLS material is only public demo/test
+material and must not be used by production.
+
+Koha, MariaDB and RabbitMQ use Docker's `json-file` log driver with a 10 MiB
+per-file limit and three files per container. OpenSearch and Dashboards use the
+same cap. This bounds container log storage to approximately 30 MiB per
+container. The owner accepts this as the local log-rotation policy and selected
+local-only logs; no calendar-based log retention or off-host forwarding is
+approved. A representative running Koha service log entry still needs to be
+retrieved as deployment evidence.
+
+The owner also requested a warning-only log entry when host storage exceeds
+80%, with the person starting Koha responsible, but explicitly deferred
+implementing it beyond G7. No separate critical threshold was requested; no
+monitor or warning emitter is implemented. Do not add a paging or dedicated
+notification service as part of G7. Revisit notification services at a much
+later project stage if operational needs justify them.
 
 ## Demo credentials versus production secrets
 

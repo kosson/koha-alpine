@@ -62,7 +62,7 @@ RUN set -eux; \
     echo "7dd04209e656cc0221a757fa79bb979f4baf7834c2235b43754346792b416db7886df2907376b0c40f2def567d7c3ec153266ab5d57beb01f4eb2613a7467619  /tmp/DBD-mysql-4.052.tar.gz" | sha512sum -c -; \
     tar -xzf /tmp/DBD-mysql-4.052.tar.gz -C /tmp; \
     cd /tmp/DBD-mysql-4.052; \
-    patch -p1 < /tmp/DBD-mysql-mariadb-connector-tls.patch; \
+    patch -p1 -l < /tmp/DBD-mysql-mariadb-connector-tls.patch; \
     PERL_MM_USE_DEFAULT=1 perl Makefile.PL INSTALL_BASE=/opt/koha-perl; \
     make -j"$(nproc)"; \
     make install; \

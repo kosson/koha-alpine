@@ -160,13 +160,19 @@ end-to-end acceptance gates remain open until their evidence is recorded:
   version-named volume pair when sibling `koha-prod-*` data exists, verifies
   running mounts, adds a `volumes` command, and requires the typed project name
   for `start`/`restart`/`reset` on a populated production DB.
-- [ ] G7: Verify production secret/TLS controls, health/monitoring, retention,
-  capacity, and operational ownership.
-  Audit started 2026-10-31 (PARTIAL): demo-credential guard, banner masking,
-  image scan, MariaDB TLS server checks, isolated OpenSearch TLS/client-auth,
-  and a fresh-volume `dev-runtime` Koha bootstrap with patched `DBD::mysql` and
-  server-enforced TLS done. The pinned production-target build, key permissions,
-  log retention and owner items remain (see the G7 tracker record).
+- [ ] G7: Security and operations readiness — **PARTIAL**. The production
+  secret/TLS controls, pinned production image, fresh-volume TLS smoke test,
+  isolated one-node OpenSearch TLS/client-auth test, bounded local logs and G5
+  restore rehearsal are evidenced. To close G7, complete every item in the
+  [G7 closure checklist](../TRACKER/2026-10-31%20%E2%80%94%20G7%20security%20and%20operations%20audit.md#g7-closure-checklist):
+  production asset inventory and verified access to the
+  approved weekly/two-week-retention `./backups/` destination; approved numeric
+  RTO/RPO; and a retrievable representative local log entry. The >80% warning
+  and urgent image-update handling are explicitly deferred beyond G7. The three-node
+  OpenSearch fresh-volume rehearsal now passes green health and TLS/client-auth
+  after approved BuildKit cache cleanup to get below its default 85% allocation
+  low watermark. Notification services and off-host log forwarding are deferred
+  by owner choice and are not required to close G7.
 - [ ] G8: Complete an independent operator walkthrough of the updated runbook.
 - [ ] G9: Record service-owner sign-off and approved scope/exclusions.
 

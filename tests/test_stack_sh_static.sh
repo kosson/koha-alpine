@@ -58,9 +58,10 @@ assert_contains "backup archives host assets with modes preserved" 'tar -C / -cp
 assert_contains "restore re-extracts host assets with modes preserved" 'tar -C "${root}" -xpf "${src_dir}/assets.tar"'
 assert_contains "backup can be GPG-encrypted for off-host copies" 'KOHA_BACKUP_GPG_RECIPIENT'
 assert_contains "restore can decrypt GPG archives" 'gpg --batch --yes --decrypt'
-assert_contains "shared services can be left unmanaged during restore" 'KOHA_MANAGE_SHARED_SERVICES:-yes'
+assert_contains "shared services can be left unmanaged during restore" 'if shared_services_managed; then'
+assert_contains "shared-service setting loads from the selected env file" 'KOHA_MANAGE_SHARED_SERVICES:-$(_env_val "${KOHA_ENV_FILE}" KOHA_MANAGE_SHARED_SERVICES yes)'
 assert_contains "extra compose overrides are supported" 'KOHA_EXTRA_COMPOSE_FILES'
-assert_contains "global networks are not created in unmanaged mode" 'if [[ "${KOHA_MANAGE_SHARED_SERVICES:-yes}" == "no" ]]; then'
+assert_contains "global networks are not created in unmanaged mode" 'if ! shared_services_managed; then'
 if grep -qF -- "    hostname: rabbitmq" "${SCRIPT_DIR_T:-$(dirname "${STACK_SH}")}/docker-compose-alpinekoha.yml"; then
     ok "RabbitMQ hostname is pinned in compose"
 else
@@ -93,7 +94,9 @@ assert_contains "volume identity command exists" 'volumes)'
 assert_contains "production refuses demo or placeholder credentials" 'reject_demo_credentials()'
 assert_contains "demo credential override is explicit" 'KOHA_ALLOW_DEMO_CREDENTIALS'
 assert_contains "production banner does not print the staff password" 'password from ${KOHA_ENV_FILE##*/}'
-assert_contains "production warns about tracked demo MariaDB private keys" 'MariaDB demo private keys are tracked in Git'
+assert_contains "production requires MariaDB TLS materials outside the repository" 'Production MariaDB TLS materials must be outside the Git repository'
+assert_contains "production requires an explicit TLS directory" 'KOHA_PROD_TLS_DIR is required in prod mode'
+assert_contains "production validates MariaDB TLS key permissions" 'client-key.pem must be readable by the Koha site account through GID 1000'
 
 echo ""
 echo "1..${_N}"

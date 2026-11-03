@@ -59,6 +59,14 @@ _env_val() {
   echo "${val:-${default}}"
 }
 
+KOHA_DB_TLS_DIR="$(_env_val "${KOHA_ENV_FILE}" KOHA_DB_TLS_DIR "${MARIADB_SSL_DIR}")"
+if [[ "${KOHA_DB_TLS_DIR}" != /* ]]; then
+  KOHA_DB_TLS_DIR="${SCRIPT_DIR}/${KOHA_DB_TLS_DIR#./}"
+fi
+KOHA_PROD_TLS_DIR="$(_env_val "${KOHA_ENV_FILE}" KOHA_PROD_TLS_DIR "")"
+MARIADB_SSL_DIR="${KOHA_DB_TLS_DIR}"
+export KOHA_DB_TLS_DIR KOHA_PROD_TLS_DIR
+
 _set_env_val() {
   # Usage: _set_env_val FILE KEY VALUE
   local file="$1" key="$2" value="$3"
@@ -158,11 +166,18 @@ reload_runtime_config() {
   KOHA_IMAGE_MODE="$(_env_val "${KOHA_ENV_FILE}" KOHA_IMAGE_MODE "${KOHA_IMAGE_MODE}")"
   KOHA_RELEASE_VERSION="$(_env_val "${KOHA_ENV_FILE}" KOHA_RELEASE_VERSION "${KOHA_RELEASE_VERSION}")"
   KOHA_RELEASE_REF="$(_env_val "${KOHA_ENV_FILE}" KOHA_RELEASE_REF "${KOHA_RELEASE_REF}")"
+  KOHA_PROD_TLS_DIR="$(_env_val "${KOHA_ENV_FILE}" KOHA_PROD_TLS_DIR "${KOHA_PROD_TLS_DIR}")"
   KOHA_RELEASE_GIT_URL="$(_env_val "${KOHA_ENV_FILE}" KOHA_RELEASE_GIT_URL "${KOHA_RELEASE_GIT_URL}")"
   KOHA_RELEASE_GIT_DEPTH="$(_env_val "${KOHA_ENV_FILE}" KOHA_RELEASE_GIT_DEPTH "${KOHA_RELEASE_GIT_DEPTH}")"
   KOHA_ALPINE_PROD_IMAGE_TAG="$(_env_val "${KOHA_ENV_FILE}" KOHA_ALPINE_PROD_IMAGE_TAG "${KOHA_ALPINE_PROD_IMAGE_TAG}")"
   KOHA_PROD_PROJECT="$(_env_val "${KOHA_ENV_FILE}" KOHA_PROD_PROJECT "${KOHA_PROD_PROJECT}")"
   KOHA_CONTAINER_ENV_FILE="$(_env_val "${KOHA_ENV_FILE}" KOHA_CONTAINER_ENV_FILE "${KOHA_CONTAINER_ENV_FILE}")"
+  KOHA_DB_TLS_DIR="$(_env_val "${KOHA_ENV_FILE}" KOHA_DB_TLS_DIR "${KOHA_DB_TLS_DIR}")"
+  if [[ "${KOHA_DB_TLS_DIR}" != /* ]]; then
+    KOHA_DB_TLS_DIR="${SCRIPT_DIR}/${KOHA_DB_TLS_DIR#./}"
+  fi
+  MARIADB_SSL_DIR="${KOHA_DB_TLS_DIR}"
+  export KOHA_DB_TLS_DIR
   SYNC_REPO="$(_env_val "${KOHA_ENV_FILE}" SYNC_REPO "${SYNC_REPO}")"
   TRAEFIK_HTTP_PORT="$(_env_val "${TRAEFIK_DIR}/.env" TRAEFIK_HTTP_PORT "${TRAEFIK_HTTP_PORT}")"
   TRAEFIK_HTTPS_PORT="$(_env_val "${TRAEFIK_DIR}/.env" TRAEFIK_HTTPS_PORT "${TRAEFIK_HTTPS_PORT}")"
@@ -224,6 +239,13 @@ configure_koha_mode() {
   esac
 
   if [[ "${KOHA_IMAGE_MODE}" == "prod" ]]; then
+    [[ -n "${KOHA_PROD_TLS_DIR}" ]] \
+      || die "KOHA_PROD_TLS_DIR is required in prod mode; set it to deployment-specific TLS files outside the repository."
+    [[ "${KOHA_PROD_TLS_DIR}" == /* ]] \
+      || die "KOHA_PROD_TLS_DIR must be an absolute path outside the repository."
+    KOHA_DB_TLS_DIR="${KOHA_PROD_TLS_DIR}"
+    MARIADB_SSL_DIR="${KOHA_DB_TLS_DIR}"
+    export KOHA_DB_TLS_DIR KOHA_PROD_TLS_DIR
     if [[ -n "${KOHA_RELEASE_VERSION}" && -z "${KOHA_RELEASE_REF}" ]]; then
       KOHA_RELEASE_REF="v${KOHA_RELEASE_VERSION}"
     fi
@@ -424,12 +446,60 @@ reject_demo_credentials() {
   if ((${#bad[@]})); then
     die "Production mode refuses demo/placeholder credentials (${bad[*]}) in ${KOHA_ENV_FILE}. Set unique values in an untracked env file, or KOHA_ALLOW_DEMO_CREDENTIALS=yes for a throwaway test."
   fi
-  if git -C "${SCRIPT_DIR}" ls-files --error-unmatch \
-      files-alpine/mariadb-ssl/ca-key.pem \
-      files-alpine/mariadb-ssl/client-key.pem \
-      files-alpine/mariadb-ssl/server-key.pem >/dev/null 2>&1; then
-    warn "MariaDB demo private keys are tracked in Git and mounted into the Koha container. Regenerate production TLS material and keep the CA private key out of the mounted directory."
-  fi
+}
+
+validate_prod_mariadb_tls_material() {
+  local tls_dir repo_dir mode owner group file
+  [[ "${KOHA_DB_TLS_DIR}" == /* ]] \
+    || die "Production KOHA_DB_TLS_DIR must be an absolute path outside the repository."
+  [[ -d "${KOHA_DB_TLS_DIR}" ]] \
+    || die "Production MariaDB TLS directory does not exist: ${KOHA_DB_TLS_DIR}"
+  tls_dir="$(realpath -e -- "${KOHA_DB_TLS_DIR}")"
+  repo_dir="$(realpath -e -- "${SCRIPT_DIR}")"
+  case "${tls_dir}/" in
+    "${repo_dir}/"*) die "Production MariaDB TLS materials must be outside the Git repository; refusing ${tls_dir}." ;;
+  esac
+  [[ ! -e "${tls_dir}/ca-key.pem" ]] \
+    || die "Production MariaDB runtime TLS directory must not contain ca-key.pem; keep the CA signing key offline."
+  for file in ca-cert.pem server-cert.pem server-key.pem client-cert.pem client-key.pem; do
+    [[ -f "${tls_dir}/${file}" && ! -L "${tls_dir}/${file}" ]] \
+      || die "Production MariaDB TLS file is missing or is a symlink: ${tls_dir}/${file}"
+  done
+  local configured_ca_fingerprint demo_ca_fingerprint
+  configured_ca_fingerprint="$(openssl x509 -in "${tls_dir}/ca-cert.pem" -noout -fingerprint -sha256)"
+  demo_ca_fingerprint="$(openssl x509 -in "${SCRIPT_DIR}/files-alpine/mariadb-ssl/ca-cert.pem" -noout -fingerprint -sha256)"
+  [[ "${configured_ca_fingerprint}" != "${demo_ca_fingerprint}" ]] \
+    || die "Production MariaDB TLS directory uses the repository demo CA; provision deployment-specific certificates."
+  mode="$(stat -c '%a' "${tls_dir}")"
+  (( (8#${mode} & 0002) == 0 )) \
+    || die "Production MariaDB TLS directory must not be world-writable: ${tls_dir}"
+  for file in server-key.pem client-key.pem; do
+    mode="$(stat -c '%a' "${tls_dir}/${file}")"
+    owner="$(stat -c '%u' "${tls_dir}/${file}")"
+    group="$(stat -c '%g' "${tls_dir}/${file}")"
+    if [[ "${file}" == server-key.pem ]]; then
+      [[ ( "${owner}" == "999" && "${mode}" == "600" ) \
+        || ( "${owner}" == "1000" && "${group}" == "999" && "${mode}" == "640" ) \
+        || ( "${owner}" == "0" && "${group}" == "999" && "${mode}" == "640" ) ]] \
+        || die "server-key.pem must be readable by MariaDB UID/GID 999, with no access for other users (999:999 0600 or UID 1000/root:GID 999 0640)."
+    else
+      [[ ( "${owner}" == "1000" || "${owner}" == "0" ) \
+        && "${group}" == "1000" && "${mode}" == "640" ]] \
+        || die "client-key.pem must be readable by the Koha site account through GID 1000, with no access for other groups (UID 1000 or root:GID 1000, mode 0640)."
+    fi
+  done
+  openssl verify -purpose sslserver -verify_hostname db \
+    -CAfile "${tls_dir}/ca-cert.pem" "${tls_dir}/server-cert.pem" >/dev/null \
+    || die "MariaDB server certificate is not valid for db under the configured CA."
+  openssl verify -purpose sslclient -CAfile "${tls_dir}/ca-cert.pem" \
+    "${tls_dir}/client-cert.pem" >/dev/null \
+    || die "MariaDB client certificate is not valid under the configured CA."
+  cmp -s <(openssl x509 -in "${tls_dir}/server-cert.pem" -pubkey -noout) \
+    <(openssl pkey -in "${tls_dir}/server-key.pem" -pubout) \
+    || die "MariaDB server key does not match server-cert.pem."
+  cmp -s <(openssl x509 -in "${tls_dir}/client-cert.pem" -pubkey -noout) \
+    <(openssl pkey -in "${tls_dir}/client-key.pem" -pubout) \
+    || die "MariaDB client key does not match client-cert.pem."
 }
 
 # ---------------------------------------------------------------------------
@@ -467,8 +537,9 @@ check_prereqs() {
   if [[ "${KOHA_IMAGE_MODE}" == "prod" ]]; then
     [[ -f "${KOHA_COMPOSE_PROD_FILE}" ]] || die "docker-compose.prod.yml not found"
     reject_demo_credentials
+    validate_prod_mariadb_tls_material
   fi
-  if [[ "${KOHA_MANAGE_SHARED_SERVICES:-yes}" != "no" ]]; then
+  if shared_services_managed; then
     [[ -f "${OPENSEARCH_DIR}/docker-compose.yml" ]] \
       || die "OpenSearch-3.6/docker-compose.yml not found"
     [[ -f "${TRAEFIK_DIR}/docker-compose.yaml" ]] \
@@ -572,8 +643,9 @@ EOF
     ok "Client TLS certificate generated."
   fi
 
-  # Readable by Apache CGI inside read-only bind mount.
-  chmod 644 "${client_key}" "${client_cert}" "${client_ext}" 2>/dev/null || true
+  # The Koha site account joins the runtime group to read this group-only key.
+  chmod 640 "${client_key}"
+  chmod 644 "${client_cert}" "${client_ext}"
 
   _set_env_val "${KOHA_ENV_FILE}" "KOHA_DB_TLS_CLIENT_CERTIFICATE" "/etc/mysql/ssl/client-cert.pem"
   _set_env_val "${KOHA_ENV_FILE}" "KOHA_DB_TLS_CLIENT_KEY" "/etc/mysql/ssl/client-key.pem"
@@ -600,7 +672,8 @@ koha_bootstrap_marker_present() {
 # explicit, and refuse destructive or silently-empty outcomes in prod mode.
 # ---------------------------------------------------------------------------
 shared_services_managed() {
-  [[ "${KOHA_MANAGE_SHARED_SERVICES:-yes}" != "no" ]]
+  local setting="${KOHA_MANAGE_SHARED_SERVICES:-$(_env_val "${KOHA_ENV_FILE}" KOHA_MANAGE_SHARED_SERVICES yes)}"
+  [[ "${setting}" != "no" ]]
 }
 
 koha_db_volume_name()  { echo "${KOHA_COMPOSE_PROJECT}_koha-db-data"; }
@@ -694,7 +767,7 @@ ensure_frontend_network() {
 # them. Used by the Koha and OpenSearch compose files.
 ensure_extra_networks() {
   local net name
-  if [[ "${KOHA_MANAGE_SHARED_SERVICES:-yes}" == "no" ]]; then
+  if ! shared_services_managed; then
     return 0
   fi
   for net in knonikl opensearch-36_osearch; do
@@ -762,9 +835,11 @@ ensure_opensearch_certs() {
     [[ -f "${file_path}" ]] || die "Expected OpenSearch certificate file missing or invalid: ${file_path}"
   done
 
+  local dashboards_config="${OPENSEARCH_DIR}/assets/local-config/opensearch_dashboards.yml"
   if [[ ! -f "${OPENSEARCH_DIR}/assets/local-config/internal_users.yml" || \
-        ! -f "${OPENSEARCH_DIR}/assets/local-config/opensearch_dashboards.yml" ]]; then
-    log "Generating missing OpenSearch authentication config without rotating certificates or touching data."
+        ! -f "${dashboards_config}" ]] || \
+      grep -Eq '^opensearch\.ssl\.(certificate|key):.*/admin(-key)?\.pem$' "${dashboards_config}"; then
+    log "Generating or updating OpenSearch authentication config without rotating certificates or touching data."
     bash "${OPENSEARCH_DIR}/prepare_local_auth_config.sh"
   fi
   [[ -f "${OPENSEARCH_DIR}/assets/local-config/internal_users.yml" ]] \
@@ -1168,7 +1243,7 @@ restore_backup_bundle() {
 
   stop_koha
   stop_support_services
-  if [[ "${KOHA_MANAGE_SHARED_SERVICES:-yes}" != "no" ]]; then
+  if shared_services_managed; then
     stop_opensearch
     stop_traefik
   fi
@@ -1214,7 +1289,7 @@ restore_backup_bundle() {
     warn "No database dump found in the backup archive; the database was only reinitialized."
   fi
 
-  if [[ "${KOHA_MANAGE_SHARED_SERVICES:-yes}" != "no" ]]; then
+  if shared_services_managed; then
     ensure_opensearch_certs
     start_traefik
     start_opensearch

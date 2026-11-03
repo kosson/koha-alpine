@@ -69,10 +69,13 @@ chmod 600 "$ENV_FILE"
 echo "Compliance salt and SQL master key generated and written to the access-controlled local environment file."
 
 # --- Secure file permissions -------------------------------------------------------
-# Config files and private keys must not be world-readable. The Security plugin will
-# log permission warnings at startup if these are not set correctly.
+# Node and service keys are readable by the OpenSearch UID only; the root CA
+# signing key stays host-only and is never mounted into a service container.
 find "$SCRIPT_DIR/assets/ssl" -type f -name "*.pem" ! -name "*-key.pem" -exec chmod 644 {} +
-find "$SCRIPT_DIR/assets/ssl" -type f -name "*-key.pem" -exec chmod 640 {} +
+find "$SCRIPT_DIR/assets/ssl" -type f -name "*-key.pem" ! -name "root-ca-key.pem" -exec chown 1000:1000 {} +
+find "$SCRIPT_DIR/assets/ssl" -type f -name "*-key.pem" ! -name "root-ca-key.pem" -exec chmod 640 {} +
+chmod 600 "$SCRIPT_DIR/assets/ssl/root-ca-key.pem"
+chown 1000:1000 "$SCRIPT_DIR/assets/ssl/admin-key.pem" "$SCRIPT_DIR/assets/ssl/dashboards-key.pem"
 find "$SCRIPT_DIR/assets/opensearch/config" -type d -exec chmod 755 {} +
 find "$SCRIPT_DIR/assets/opensearch/config" -type f -exec chmod 644 {} +
 find "$SCRIPT_DIR/assets/opensearch/performance-analyzer" -type f -exec chmod 644 {} 2>/dev/null || true

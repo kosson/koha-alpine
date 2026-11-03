@@ -1,4 +1,11 @@
 services:
+    db:
+        volumes: !override
+            - koha-db-data:/var/lib/mysql
+            - ${KOHA_PROD_TLS_DIR:?KOHA_PROD_TLS_DIR must point to deployment-specific TLS files outside the repository}/ca-cert.pem:/etc/mysql/ssl/ca-cert.pem:ro
+            - ${KOHA_PROD_TLS_DIR:?KOHA_PROD_TLS_DIR must point to deployment-specific TLS files outside the repository}/server-cert.pem:/etc/mysql/ssl/server-cert.pem:ro
+            - ${KOHA_PROD_TLS_DIR:?KOHA_PROD_TLS_DIR must point to deployment-specific TLS files outside the repository}/server-key.pem:/etc/mysql/ssl/server-key.pem:ro
+            - ./files-alpine/mariadb-ssl/mariadb-ssl.cnf:/etc/mysql/conf.d/zz-koha-ssl.cnf:ro
     koha:
         image: ${KOHA_ALPINE_PROD_IMAGE_TAG:-kosson/koha-alpine-prod:${KOHA_RELEASE_VERSION:?KOHA_RELEASE_VERSION must be set}}
         build:
@@ -13,7 +20,9 @@ services:
         # Replace the development source bind mount inherited from the base file.
         volumes: !override
             - ${OPENSEARCH_CA_CERT:-/dev/null}:/kohadevbox/opensearch-root-ca.pem:ro
-            - ./files-alpine/mariadb-ssl:/etc/mysql/ssl:ro
+            - ${KOHA_PROD_TLS_DIR:?KOHA_PROD_TLS_DIR must point to deployment-specific TLS files outside the repository}/ca-cert.pem:/etc/mysql/ssl/ca-cert.pem:ro
+            - ${KOHA_PROD_TLS_DIR:?KOHA_PROD_TLS_DIR must point to deployment-specific TLS files outside the repository}/client-cert.pem:/etc/mysql/ssl/client-cert.pem:ro
+            - ${KOHA_PROD_TLS_DIR:?KOHA_PROD_TLS_DIR must point to deployment-specific TLS files outside the repository}/client-key.pem:/etc/mysql/ssl/client-key.pem:ro
         environment:
             COVERAGE: ""
             CPAN: "no"
