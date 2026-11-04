@@ -5,8 +5,10 @@
 **Result:** **PASS (rehearsal)** after the closure pass recorded in the final
 addendum. The first pass was PARTIAL (database-level only); the closure pass
 added RabbitMQ, host-asset and encrypted-archive recovery, a failed-rollback
-scenario and a real `restore` run. Production asset inventory and RTO/RPO
-approval remain owner items (G7/G9).
+scenario and a real `restore` run. The owner approved the production asset
+baseline and recovery objectives on 2026-11-04; real production paths and
+encrypted-backup verification remain deployment gates recorded in the G7
+tracker.
 
 ## Outcome
 
@@ -228,16 +230,24 @@ network, the rebuilt prior image and the workspace (including the test keyring).
   `ca-key.pem`, `client-key.pem`) are **tracked in git**. They are test material
   for this repository, but production must generate its own and include their
   paths in `KOHA_BACKUP_ASSET_PATHS`. Existing G0 history decision unchanged.
-- Production asset inventory (real certificates, Traefik ACME data, OpenSearch
-  generated certificates) is deployment-specific and must be listed by the
-  owner; the mechanism is proven, the real inventory is not.
+- The owner approved the production backup baseline on 2026-11-04: Koha/MariaDB
+  TLS and OpenSearch security/TLS assets when provisioned, Traefik ACME state
+  only if used, and active Koha uploads/plugins; RabbitMQ definitions are
+  included but transient queue messages and rebuildable OpenSearch indexes are
+  excluded. The real production paths are still deployment-specific and must be
+  configured in `KOHA_BACKUP_ASSET_PATHS` before production use.
 - RabbitMQ queue contents are not preserved by design; consumers must tolerate
   re-enqueued background jobs after a restore.
-- RTO/RPO sign-off (recovery window ~1–2 min excluding provisioning and
-  re-index; loss of all writes after the backup) belongs to G9.
+- The owner approved a 24-hour RTO and 2-day RPO on 2026-11-04. The measured
+  restore command completed 17 seconds after start, Koha was healthy within
+  the next polling interval, and OpenSearch was rebuilt and search-verified.
+  The G5 rehearsal excluded host provisioning from its recovery window; manual
+  host backups at least every 48 hours align with the approved RPO.
 
-**Result: G5 PASS (rehearsal)**, with the owner-dependent items above carried to
-G7/G9.
+**Result: G5 PASS (rehearsal)**. The owner approved the production asset
+inventory and accepted G7 closure at rehearsal scope on 2026-11-04. Real
+production paths and encrypted-backup verification remain deployment gates
+tracked under G7.
 
 ## Validation and code changes
 

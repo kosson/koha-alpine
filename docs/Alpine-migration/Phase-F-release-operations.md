@@ -99,18 +99,25 @@ secrets:
 - Do not add registry credentials to local image validation; publishing is a
   separately reviewed operator-controlled action.
 
-The backup helper copies the environment files into its archive without
-encrypting them unless `KOHA_BACKUP_GPG_RECIPIENT` is set (see below). Store
-that archive as confidential data. The archive, staged
+The backup helper copies environment files into its archive. The owner requires
+GPG encryption for production backups: set `KOHA_BACKUP_GPG_RECIPIENT` before
+production use and verify the resulting `.gpg` archive. An unencrypted archive
+is not an approved production backup. The disposable 2026-11-04 rehearsal
+archive was unencrypted test material only; G5 separately verified encrypted
+archive restore using a temporary test key. Store every archive as confidential
+data. The archive, staged
 configuration files, database dump, and manifest use `0600` permissions; the
 staging subdirectories use `0700`. Restored environment files are also set to
 `0600`. Keep the containing backup directory access-controlled as well.
 
-The owner-approved operating policy is to create a host-local backup weekly and
-retain it for two weeks. The owner confirmed the helper's project-local
-`./backups/` directory as the destination. The helper is an operator-invoked
-command; this policy does not add a weekly scheduler or automatic two-week
-expiry. The operator starting Koha is responsible for running and checking it.
+The owner-approved operating policy is to create a GPG-encrypted, host-local
+backup manually at least every 48 hours and retain it for two weeks. The owner
+confirmed the helper's project-local `./backups/` directory as the destination.
+The helper is an operator-invoked command; this policy does not add a scheduler
+or automatic two-week expiry. The operator starting Koha is responsible for
+running and checking it. Keep the decryption key separately from the backup
+host so it remains available for recovery without being stored alongside the
+encrypted archives.
 
 ## Compose project names and persistent volumes
 
@@ -203,8 +210,9 @@ per-file limit and three files per container. OpenSearch and Dashboards use the
 same cap. This bounds container log storage to approximately 30 MiB per
 container. The owner accepts this as the local log-rotation policy and selected
 local-only logs; no calendar-based log retention or off-host forwarding is
-approved. A representative running Koha service log entry still needs to be
-retrieved as deployment evidence.
+approved. A disposable production-mode run on 2026-11-04 became healthy,
+returned HTTP 200 from OPAC and staff, and yielded 2,377 Koha log lines from
+Docker's local log driver. The test stack and volumes were removed afterwards.
 
 The owner also requested a warning-only log entry when host storage exceeds
 80%, with the person starting Koha responsible, but explicitly deferred
@@ -309,15 +317,23 @@ starting Koha.
 
 ### Host assets and encrypted archives
 
-Set `KOHA_BACKUP_ASSET_PATHS` (absolute, space-separated files or directories,
-e.g. TLS keys/certificates, OpenSearch CA, Traefik ACME data) in the env file or
-environment. They are archived with modes preserved and re-extracted by
-`restore`; `KOHA_ASSET_RESTORE_ROOT` redirects extraction for dry runs. Set
-`KOHA_BACKUP_GPG_RECIPIENT` to encrypt the finished archive to a public key
-(`*.gpg`, plaintext removed); `restore --input file.gpg` decrypts it with the
-operator's private key. The key itself must be stored separately from the
-backups. Note that `files-alpine/mariadb-ssl/*-key.pem` in this repository are
-test keys tracked in git; production must generate and back up its own.
+Before production use, set `KOHA_BACKUP_ASSET_PATHS` to the actual absolute,
+space-separated files or directories needed for recovery: production
+Koha/MariaDB TLS assets, OpenSearch security/TLS assets, Traefik ACME state if
+used, and active Koha uploads/plugins. RabbitMQ definitions are backed up but
+transient queue messages are not; OpenSearch indexes are rebuildable and
+excluded. The owner approved this inventory at rehearsal scope; the actual
+production TLS directory is not provisioned yet. These assets are archived
+with modes preserved and re-extracted by `restore`;
+`KOHA_ASSET_RESTORE_ROOT` redirects extraction for dry runs.
+
+Set `KOHA_BACKUP_GPG_RECIPIENT` to encrypt every production archive to the
+approved public key (`*.gpg`, plaintext removed); `restore --input file.gpg`
+decrypts it with the operator's private key. Verify an encrypted backup and
+restore after configuring the real paths and recipient. The decryption key must
+be stored separately from the backups. `files-alpine/mariadb-ssl/*-key.pem` in
+this repository are test keys tracked in git; production must generate and back
+up its own.
 
 ### RabbitMQ data and node name
 

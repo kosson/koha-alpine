@@ -18,7 +18,7 @@ That status needs qualification:
 5. An earlier review reported merge-conflict markers in configuration, but the current inspection found no conflict markers or duplicate keys in `env/.env`. The tracked environment and OpenSearch auth templates previously contained credential-capable values; those values were scrubbed from the current worktree, and the owner reports potentially active credentials have been rotated. Historical Git/remotes still need an owner-approved disposition before G0 can pass. `OpenSearch-3.6/.env` remains ignored and local.
 6. Re-running Phase 4 guardrails exposed drift in `Dockerfile-Alpine` and `koha-worker`: the development image did not install its Alpine command overlays or `busybox-extras`, and the worker wrapper missed Koha's current `misc/workers` path and queue options. Those gaps were restored and exercised in the Phase D image.
 
-The Alpine implementation has substantial evidence for the recorded pinned release: production and development images started in separate isolated projects, a fresh development database bootstrapped and passed Plack/API and browser checks, lifecycle checks passed, runtime reduction/least-privilege gates passed, and G2–G4 passed on 2026-10-30. G4 rehearsed an Ubuntu database copy using a production image built from the source's exact Koha commit; one malformed MARCXML record already present in the source is documented as a data-quality caveat. G5's 2026-10-31 rehearsal passed after a closure pass: helper backup/restore of the database, RabbitMQ credentials/definitions and host TLS assets (optionally GPG-encrypted), failed-rollback handling, the real restore command, and OpenSearch rebuild were verified on isolated resources, and the RabbitMQ volume-persistence defect was fixed. Production asset inventory and RTO/RPO sign-off remain owner items. **The overall end-to-end migration is not complete or accepted.** G6's volume-identity/cutover proof, G7's operations readiness, G8's independent operator walkthrough, and G9's owner sign-off remain open. See the [end-to-end acceptance gates](./End-to-end-migration-acceptance.md) and [G5 tracker record](../TRACKER/2026-10-31%20%E2%80%94%20G5%20backup%20and%20recovery%20rehearsal.md).
+The Alpine implementation has substantial evidence for the recorded pinned release: production and development images started in separate isolated projects, a fresh development database bootstrapped and passed Plack/API and browser checks, lifecycle checks passed, runtime reduction/least-privilege gates passed, and G2–G4 passed on 2026-10-30. G4 rehearsed an Ubuntu database copy using a production image built from the source's exact Koha commit; one malformed MARCXML record already present in the source is documented as a data-quality caveat. G5's 2026-10-31 rehearsal passed after a closure pass: helper backup/restore of the database, RabbitMQ credentials/definitions and host TLS assets (optionally GPG-encrypted), failed-rollback handling, the real restore command, and OpenSearch rebuild were verified on isolated resources, and the RabbitMQ volume-persistence defect was fixed. The owner approved G7 backup scope and GPG protection and accepted closure at rehearsal scope; configuring and validating actual production paths remains a pre-production deployment gate. The approved RTO/RPO targets are supported by the G5 recovery evidence at rehearsal scope. **The overall end-to-end migration is not complete or accepted.** G6's volume-identity/cutover proof, G8's independent operator walkthrough, and G9's owner sign-off remain open. See the [end-to-end acceptance gates](./End-to-end-migration-acceptance.md) and [G5 tracker record](../TRACKER/2026-10-31%20%E2%80%94%20G5%20backup%20and%20recovery%20rehearsal.md).
 
 ## Evidence-based implementation map
 
@@ -154,25 +154,30 @@ end-to-end acceptance gates remain open until their evidence is recorded:
 - [x] G5: **PASS - rehearsal (2026-10-31).** Helper backup/restore covers the
   DB, RabbitMQ definitions, host TLS assets and optional GPG encryption; a
   failed-rollback scenario, the real `restore` command and OpenSearch rebuild
-  were verified on isolated resources. Production asset inventory and RTO/RPO
-  sign-off remain for G7/G9; see the G5 tracker record.
+  were verified on isolated resources. Production asset inventory/coverage
+  remains under G7; the approved RTO/RPO targets are supported by the G5
+  recovery evidence at rehearsal scope. See the G5 tracker record.
 - [x] G6: **PASS - rehearsal (2026-10-31).** `stack-alpine.sh` refuses an empty
   version-named volume pair when sibling `koha-prod-*` data exists, verifies
   running mounts, adds a `volumes` command, and requires the typed project name
   for `start`/`restart`/`reset` on a populated production DB.
-- [ ] G7: Security and operations readiness — **PARTIAL**. The production
+- [x] G7: Security and operations readiness — **PASS at rehearsal scope (2026-11-04)**. The production
   secret/TLS controls, pinned production image, fresh-volume TLS smoke test,
   isolated one-node OpenSearch TLS/client-auth test, bounded local logs and G5
-  restore rehearsal are evidenced. To close G7, complete every item in the
-  [G7 closure checklist](../TRACKER/2026-10-31%20%E2%80%94%20G7%20security%20and%20operations%20audit.md#g7-closure-checklist):
-  production asset inventory and verified access to the
-  approved weekly/two-week-retention `./backups/` destination; approved numeric
-  RTO/RPO; and a retrievable representative local log entry. The >80% warning
-  and urgent image-update handling are explicitly deferred beyond G7. The three-node
-  OpenSearch fresh-volume rehearsal now passes green health and TLS/client-auth
-  after approved BuildKit cache cleanup to get below its default 85% allocation
-  low watermark. Notification services and off-host log forwarding are deferred
-  by owner choice and are not required to close G7.
+  restore rehearsal are evidenced. G7 is accepted at rehearsal scope according
+  to the [G7 closure checklist](../TRACKER/2026-10-31%20%E2%80%94%20G7%20security%20and%20operations%20audit.md#g7-closure-checklist);
+  the owner-approved asset inventory and GPG encryption apply to manual backups at
+  least every 48 hours with two-week retention at `./backups/`. The owner
+  approved a 24-hour RTO/2-day RPO; the G5 restore rehearsal supports those
+  objectives at rehearsal scope. A disposable
+  production-mode run verified local backup-path access/readability and
+  retrievable local logs with rotation. The owner accepted G7 closure at
+  rehearsal scope; configure actual production asset paths and the GPG
+  recipient and verify an encrypted production backup/restore before production
+  use. The >80% warning and urgent image-update handling are explicitly
+  deferred beyond G7. The three-node OpenSearch fresh-volume rehearsal passes
+  green health and TLS/client-auth. Notification services and off-host log
+  forwarding are deferred by owner choice and are not required to close G7.
 - [ ] G8: Complete an independent operator walkthrough of the updated runbook.
 - [ ] G9: Record service-owner sign-off and approved scope/exclusions.
 

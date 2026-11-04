@@ -9,9 +9,12 @@ Ubuntu-data rehearsal passed on Koha `26.06.00.003` at the source commit, with
 one pre-existing malformed MARCXML record documented. G5 passed as an isolated
 rehearsal (database, RabbitMQ credentials/definitions, host TLS assets,
 encrypted archive, failed-rollback handling, and the helper's real restore
-command); production asset inventory and RTO/RPO approval remain owner items.
+command); the owner-approved inventory, GPG policy and RTO/RPO targets are
+supported by G5 recovery evidence at rehearsal scope. Real production paths and
+an encrypted production backup/restore check remain pre-production gates.
 The overall Ubuntu-to-Alpine migration and production recovery
-are **not yet accepted**; G7–G9 remain open.
+are **not yet accepted**; G7 passed at rehearsal scope, while G8–G9 remain
+open.
 
 **Scope clarification (owner, 2026-10-31).** The credentials in the tracked
 `env/.env` and similar files are deliberately public demo/test defaults that let
@@ -48,9 +51,9 @@ production volumes.
 | G2 | **Required / PASS (2026-10-30)** | Pinned release and Debian-compatibility audit | The rebuilt candidate passed a manifest/command disposition audit and Koha's configured outbound Z39.50 search path against an isolated target; YAZ/ZOOM and MARC parsing succeeded. See the dated G2 tracker addendum for image identity, exact results, overlays, cron regression, and explicit exclusions. |
 | G3 | **Required / PASS (2026-10-30)** (16/16 full workflow on the earlier candidate; current G2 candidate also passed a fresh OpenSearch TLS, rebuild, MARCXML import, and OPAC-search recheck; see tracker G3 addenda 3–4) | Koha operational feature acceptance | On a fresh isolated production-mode stack, verify authenticated staff login, OPAC, catalogue search, one representative catalogue create/edit, patron lookup, a controlled checkout/checkin, and a background job. If OpenSearch is enabled, verify cluster/auth health, index build or rebuild, and a Koha search returning expected records. Include MARC import if it is part of the deployment's required operations. Record screenshots/log identifiers and test data cleanup. |
 | G4 | **Required / PASS (2026-10-30; source-data caveat recorded)** | Existing Ubuntu-data migration rehearsal | A protected, transaction-consistent source copy was imported into a verified-isolated project and started with explicit existing-data settings on an Alpine image built from the exact source Koha commit. Schema and baseline counts reconciled; staff/API authentication, patron lookup, MARC import/edit, checkout/checkin, background indexing, TLS, and migrated-record search passed. One malformed MARCXML row was present in both source and target and is documented as a pre-existing data-quality limitation. See the [G4 tracker record](../TRACKER/2026-10-30%20%E2%80%94%20G4%20Ubuntu-data%20migration%20rehearsal.md). |
-| G5 | **Required / PASS - rehearsal (2026-10-31)** | Backup consistency, restore, and rollback rehearsal | With Koha stopped, the real helper backed up the DB, RabbitMQ definitions and host TLS assets (optionally GPG-encrypted). After a candidate upgrade, broker-password rotation and asset loss, the helper's real `restore` returned the prior image healthy at schema `26.0501000`, post-backup write absent, STOMP reconnected with the original credentials, assets sha256- and mode-identical, and OpenSearch rebuilt. The RabbitMQ "keys" root cause (data keyed by random container hostname; credentials only seeded into an empty broker) was fixed. Owner items: production asset inventory and RTO/RPO sign-off (G7/G9). See the [G5 tracker record](../TRACKER/2026-10-31%20%E2%80%94%20G5%20backup%20and%20recovery%20rehearsal.md). |
+| G5 | **Required / PASS - rehearsal (2026-10-31)** | Backup consistency, restore, and rollback rehearsal | With Koha stopped, the real helper backed up the DB, RabbitMQ definitions and host TLS assets (including a separately GPG-encrypted restore test). After a candidate upgrade, broker-password rotation and asset loss, the helper's real `restore` returned the prior image healthy at schema `26.0501000`, post-backup write absent, STOMP reconnected with the original credentials, assets sha256- and mode-identical, and OpenSearch rebuilt. The RabbitMQ "keys" root cause (data keyed by random container hostname; credentials only seeded into an empty broker) was fixed. G7 now records the owner-approved production asset baseline and recovery objectives; actual production paths and encrypted-backup verification remain deployment gates. See the [G5 tracker record](../TRACKER/2026-10-31%20%E2%80%94%20G5%20backup%20and%20recovery%20rehearsal.md). |
 | G6 | **Required / PASS - rehearsal (2026-10-31)** | Volume identity and cutover safety | For an existing deployment, identify the exact current Compose project name and its database/RabbitMQ volumes. Configure `KOHA_PROD_PROJECT` to that exact project before an in-place upgrade, or document and rehearse a separate copy/restore migration. Verify the selected volume names before start and after start. Demonstrate that the fresh-start path cannot accidentally reset the migrated database. Evidence: [G6 record](../TRACKER/2026-10-31%20%E2%80%94%20G6%20volume%20identity%20and%20cutover%20rehearsal.md). The same image was reused for both "versions" (naming, not upgrade, was under test). |
-| G7 | **Required / PARTIAL** | Security and operations readiness | Close the in-scope items in the [G7 closure checklist](../TRACKER/2026-10-31%20%E2%80%94%20G7%20security%20and%20operations%20audit.md#g7-closure-checklist). The owner has accepted local log rotation, weekly manual host backups retained for two weeks at `./backups/`, an >80% warning-only capacity policy deferred beyond G7, monthly image review by the Koha-starting operator, and local-only logs. Urgent image-update handling is also deferred beyond G7. Open evidence remains: production asset inventory and actual backup access/restore; numeric RTO/RPO; and a retrievable live service log. The isolated three-node OpenSearch green-health and TLS/client-auth rehearsal is complete. Notification services and off-host log forwarding are deferred by owner choice. |
+| G7 | **Required / PASS - rehearsal (2026-11-04); production deployment gate recorded** | Security and operations readiness | The owner accepted local log rotation, manual GPG-encrypted host backups at least every 48 hours retained for two weeks at `./backups/`, a 24-hour RTO and 2-day RPO, an >80% warning-only capacity policy deferred beyond G7, monthly image review by the Koha-starting operator, and local-only logs. Urgent image-update handling is also deferred beyond G7. The owner approved the backup inventory and accepted rehearsal-scope closure. Disposable production-mode rehearsal verified backup path/readability and local log retrieval/rotation; G5 verified restore and GPG-encrypted archive recovery. Before production use, configure real asset paths and the GPG recipient and verify an encrypted production backup/restore. The isolated three-node OpenSearch green-health and TLS/client-auth rehearsal is complete. Notification services and off-host log forwarding are deferred by owner choice. |
 | G8 | **Required / PARTIAL** | Documentation and operator handoff | Replace obsolete `stack.sh` runbook commands and unsupported safety claims; link the acceptance, release, and recovery procedures from the README and roadmap. An operator who did not implement the migration must complete a tabletop walkthrough and confirm commands, volume identity, secret handling, escalation, and rollback steps. |
 | G9 | **Required / NOT SIGNED OFF** | Final migration decision | Service owner signs the tested release/ref/digest, feature scope, known limitations, migration/restore evidence, maintenance and rollback window, and decision to proceed. No declaration is made by this checklist alone. |
 
@@ -169,9 +172,10 @@ The backup helper copies three env files, runs a MariaDB dump using
 paths listed in `KOHA_BACKUP_ASSET_PATHS`; with `KOHA_BACKUP_GPG_RECIPIENT` it
 encrypts the result. It does not stop or quiesce Koha itself (stop Koha first),
 and it deliberately excludes OpenSearch data (rebuild it) and RabbitMQ queue
-contents (transient). The production asset list is deployment-specific: until
-the owner has listed the real certificates/keys, do not describe the archive as
-a complete production backup. After any restore, confirm STOMP connections
+contents (transient). The owner approved the backup inventory and GPG
+encryption for production archives; actual asset paths and recipient must be
+configured and verified before production use. Do not describe the disposable
+test archive as a complete production backup. After any restore, confirm STOMP connections
 (`rabbitmqctl list_stomp_connections`); the Koha health check does not detect a
 broker outage.
 
@@ -240,10 +244,14 @@ As of 2026-10-31:
   image healthy at `26.0501000` with the post-backup write absent, STOMP
   reconnected, and assets identical by sha256 and mode; OpenSearch was rebuilt.
   Pinning the RabbitMQ hostname fixed a defect where each container recreation
-  started an empty broker. Owner items remain: production asset inventory and
-  RTO/RPO sign-off. See the dated G5 tracker record.
-- **Still not demonstrated:** production asset inventory recovery, production
-  cutover, and final service-owner sign-off. G2, G3, G4, and G5 have separate
+  started an empty broker. The owner approved the backup inventory and GPG
+  protection and accepted G7 closure at rehearsal scope. Real production paths,
+  GPG recipient configuration, and encrypted backup/restore verification
+  remain pre-production deployment gates. The 24-hour RTO and 2-day RPO are
+  approved and supported by this rehearsal at its recorded scope. See the
+  dated G5 tracker record.
+- **Still not demonstrated:** recovery of actual production-specific assets,
+  production cutover, and final service-owner sign-off. G2, G3, G4, and G5 have separate
   dated PASS evidence (G5 as an isolated rehearsal).
 - **G0 decision (2026-10-29):** the owner chose to leave Git history and
   remotes unchanged (no rewrite) and to document the residual risk: former
