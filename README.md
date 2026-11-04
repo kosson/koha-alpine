@@ -27,6 +27,7 @@ Skills wise, you need to know how to use a terminal shell, and to use a Linux/GN
 13. [Reproducible Rebuild and Validation (Clean Cycle)](#reproducible-rebuild-and-validation-clean-cycle)
 14. [Development Workflow](#development-workflow)
 15. [Production Release, Backup, and Rollback](docs/Alpine-migration/Phase-F-release-operations.md)
+16. [Operator handbook](docs/Alpine-migration/operator-handbook.md) (which procedure to use, duties, rollback, escalation)
 
 ## Quick Start
 
@@ -42,16 +43,37 @@ Skills wise, you need to know how to use a terminal shell, and to use a Linux/GN
 
 Use this path if this is your first run on a machine.
 
+#### Step 0: Which `env/.env` values do I need? (Demo vs Production)
+
+Koha reads `env/.env` by default. Only the values below differ between a test session and a real deployment.
+
+| Value in `env/.env` | Demo / test session | Production |
+|---|---|---|
+| `SYNC_REPO` | Absolute path where the Koha source is (or will be) cloned | Not mounted; the source is baked into the image |
+| `KOHA_DB_ROOT_PASSWORD`, `KOHA_DB_PASSWORD`, `KOHA_RABBITMQ_PASS`, `KOHA_PASS` | Run `./scripts/use-demo-credentials.sh` (public `demo-*` values, not secrets) | Your own unique secrets; `demo-*`, `change_me*`, `password` and `koha` are refused |
+| `OPENSEARCH_INITIAL_ADMIN_PASSWORD` | Demo value from the same script (full mode only) | Unique secret, identical in `OpenSearch-3.6/.env` |
+| `KOHA_ALPINE_ELASTICSEARCH` | `no` (Koha only) or `yes` (with OpenSearch) | Same |
+| `ELASTIC_OPTIONS` | Leave blank; a default is built when OpenSearch is on | Leave blank or set your own |
+| `KOHA_GIT_TAG` | Default is fine | Pin the exact release, e.g. `v26.05.01-1` (`./stack-alpine.sh latest-tag --apply`) |
+| `KOHA_PROD_TLS_DIR` | Not used (demo TLS certificates are generated) | **Required:** absolute path outside the repository holding your own `ca-cert.pem`, `server-cert.pem`, `server-key.pem`, `client-cert.pem`, `client-key.pem` (no `ca-key.pem`) |
+| `KOHA_PROD_PROJECT` | Not used | Set to the exact existing Compose project name when upgrading, so the data volumes are kept |
+| `KOHA_BACKUP_GPG_RECIPIENT`, `KOHA_BACKUP_ASSET_PATHS` | Not needed | GPG key for encrypted backups; absolute paths of extra assets to back up |
+
+Demo start: `./scripts/use-demo-credentials.sh`, set `SYNC_REPO`, then `./stack-alpine.sh start`.
+Production start: `./stack-alpine.sh volumes --image-mode prod` first, then follow the
+[Production Release, Backup, and Rollback guide](docs/Alpine-migration/Phase-F-release-operations.md)
+and the [operator handbook](docs/Alpine-migration/operator-handbook.md).
+
 #### Step 1: Choose your mode
 
 You have two valid startup modes:
 
 1. **Koha only (simpler, no OpenSearch):**
   - Use this if you just want OPAC + Staff running first.
-  - Set `KOHA_ALPINE_ELASTICSEARCH=no` in the file selected by `KOHA_ENV_FILE`.
+  - Set `KOHA_ALPINE_ELASTICSEARCH=no` in `env/.env`.
 2. **Koha + OpenSearch (full search stack):**
   - Use this when you also want OpenSearch/Dashboards ready.
-  - Set `KOHA_ALPINE_ELASTICSEARCH=yes` in the file selected by `KOHA_ENV_FILE`.
+  - Set `KOHA_ALPINE_ELASTICSEARCH=yes` in `env/.env`.
 
 #### Step 2: One-time local preparation
 
@@ -70,20 +92,14 @@ docker network create knonikl || true
 docker network create frontend || true
 ```
 
-Keep Koha runtime configuration in an access-controlled local file outside Git.
-Export its absolute path before running stack commands:
+Koha reads its settings from `env/.env` by default; no extra configuration path is needed.
+Edit it (at least `SYNC_REPO`, your local Koha source path). For a **test session**, fill the passwords with the public demo values (they are not secrets):
 
 ```bash
-mkdir -p "$HOME/.config/koha-alpine"
-install -m 600 /dev/null "$HOME/.config/koha-alpine/koha.env"
-export KOHA_ENV_FILE="$HOME/.config/koha-alpine/koha.env"
+./scripts/use-demo-credentials.sh
 ```
 
-Populate the file from an approved local configuration or secret manager. Do
-not copy the tracked `env/.env` or `env/template.env` wholesale while the G0
-credential review is open. The OpenSearch stack uses its own local `.env` file;
-create it only from an owner-reviewed configuration and generate unique local
-secrets/certificates with the documented OpenSearch setup procedure.
+For a **real deployment**, type unique secrets into `env/.env` instead (production mode refuses `demo-*` passwords) and do not commit or share the file. Advanced: set `KOHA_ENV_FILE=/absolute/path` to use a different file. For full mode, the OpenSearch stack uses its own local `.env` file (created in Step 3); the certificate setup generates the other OpenSearch secrets locally.
 
 #### Step 3: OpenSearch first-run bootstrap (only if full mode)
 
@@ -95,12 +111,10 @@ chmod 600 OpenSearch-3.6/.env
 nano OpenSearch-3.6/.env
 ```
 
-Set `OPENSEARCH_INITIAL_ADMIN_PASSWORD` in both local env files to the same
-unique value. The certificate setup generates the compliance salt, SQL
-masterkey, internal-user hashes, and Dashboards password config locally; it
+Set `OPENSEARCH_INITIAL_ADMIN_PASSWORD` in both local env files to the same unique value. The certificate setup generates the compliance salt, SQL masterkey, internal-user hashes, and Dashboards password config locally; it
 does not print those values or modify tracked auth templates.
 Then pull the OpenSearch official image and prepare the local certificate files.
-First, pull the OpenSearch image:
+First, pull the OpenSearch image if you don't have it already:
 
 ```bash
 docker pull opensearchproject/opensearch:3.6.0
@@ -113,7 +127,7 @@ Then, make sure you are in the OpenSearch-3.6 subdirectory: `cd OpenSearch-3.6`.
 ./opensearch_local_certificates_creator.sh
 ```
 
-If all goes well, start the cluster for the first time to ensure a green light.
+If all goes well, start the cluster for the first time and ensure the setup reaches the green light. Run the following command:
 
 ```bash
 # First-time cluster bring-up rehearsal
@@ -133,10 +147,14 @@ Use this when you are actively editing Koha code. The `./koha` directory from yo
 ```bash
 # Build the dev image (target: dev-runtime, ~5-10 min first time)
 ./stack-alpine.sh build --image-mode dev --build-koha
+```
 
+```bash
 # Prepare MariaDB TLS client cert/key and auto-wire env/.env
 ./stack-alpine.sh tls-client-cert
+```
 
+```bash
 # Start the full managed stack in dev mode
 ./stack-alpine.sh start --image-mode dev
 ```
@@ -326,13 +344,11 @@ As a rule of thumb it is wise to start the OpenSearch cluster prior to anything.
 ```bash
 cd /path/to/your/koha-alpine
 
-# 1. Copy environment template (if first time)
-cp env/template.env env/.env
+# 1. Test session: fill passwords with the public demo values
+./scripts/use-demo-credentials.sh
 
 # 2. Edit env/.env (minimum required before first start)
 # - set SYNC_REPO to your local koha path
-# - set KOHA_DB_ROOT_PASSWORD to a non-default secret
-# - optionally set KOHA_DB_PASSWORD, KOHA_USER, KOHA_PASS
 
 # 3. Build the Alpine image (first run or after Dockerfile changes)
 docker compose -f docker-compose-alpinekoha.yml build
@@ -347,7 +363,7 @@ docker compose -f docker-compose-alpinekoha.yml build
 Important:
 
 1. Do not keep `KOHA_DB_ROOT_PASSWORD=change_me_before_first_start`.
-2. The `.env` file contains secrets; keep it local and never commit it.
+2. Keep your env file local and never commit it. Real deployments must use unique secrets.
 
 ### Verify Bootstrap Success (Required Before Endpoint Tests)
 
@@ -722,14 +738,9 @@ docker compose -f docker-compose-alpinekoha.yml up -d
 ### Initial Setup
 
 ```bash
-# Create an access-controlled config outside the repository
-mkdir -p "$HOME/.config/koha-alpine"
-install -m 600 /dev/null "$HOME/.config/koha-alpine/koha.env"
-export KOHA_ENV_FILE="$HOME/.config/koha-alpine/koha.env"
-
-# Populate this file from an approved local configuration or secret manager.
-# Do not copy tracked env/.env wholesale while the G0 credential review is open.
-nano "$KOHA_ENV_FILE"
+# Test session: fill passwords with the public demo values (edits env/.env)
+./scripts/use-demo-credentials.sh
+nano env/.env
 ```
 
 Mandatory first-start edits:
@@ -738,12 +749,9 @@ Mandatory first-start edits:
 2. Set `KOHA_DB_ROOT_PASSWORD`, `KOHA_DB_PASSWORD`, and `KOHA_RABBITMQ_PASS` to unique local secrets.
 3. Set `KOHA_PASS` or `KOHA_ADMIN_PASS` to the initial Koha superlibrarian password.
 
-Credential-capable values were removed from the current tracked environment
-files and OpenSearch auth templates. The owner reports that potentially active
-credentials have been rotated. Historical Git revisions may still contain
-former values; keep G0 open until the owner records the history/remotes
-disposition. The main stack wrapper and `netcheck.sh` honor the exported
-`KOHA_ENV_FILE` path.
+`env/demo-credentials.env` holds public demo passwords for test sessions (not secrets).
+Production mode rejects them. Real secrets must never be committed. The main stack
+wrapper and `netcheck.sh` use `env/.env` unless `KOHA_ENV_FILE` is exported.
 
 ### Essential Variables
 

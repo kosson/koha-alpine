@@ -857,8 +857,11 @@ sync_koha_opensearch_credentials() {
 
   [[ -n "${OS_ADMIN_PASS}" ]] \
     || die "Set OPENSEARCH_INITIAL_ADMIN_PASSWORD in the local OpenSearch environment file."
+  # The tracked env files keep ELASTIC_OPTIONS blank (no credentials); build the
+  # standard options here. The password is filled in below from the OpenSearch env.
   if [[ -z "${KOHA_ELASTIC_OPTIONS}" ]]; then
-    die "Set ELASTIC_OPTIONS in ${KOHA_ENV_FILE} when OpenSearch is enabled."
+    KOHA_ELASTIC_OPTIONS='<ssl_options><SSL_verify_mode>0</SSL_verify_mode></ssl_options><userinfo>admin:</userinfo><client_version>7</client_version>'
+    log "ELASTIC_OPTIONS not set in ${KOHA_ENV_FILE}; using the default admin/OpenSearch options."
   fi
 
   ELASTIC_OPTIONS="$(OPENSEARCH_ADMIN_PASSWORD="${OS_ADMIN_PASS}" ELASTIC_OPTIONS="${KOHA_ELASTIC_OPTIONS}" python3 - <<'PY'
