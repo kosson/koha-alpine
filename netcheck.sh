@@ -364,7 +364,7 @@ if docker inspect "${DB_CONTAINER}" >/dev/null 2>&1; then
   if (( USER_EXISTS > 0 )); then
     pass "MariaDB user '${DB_USER}' exists"
   else
-    fail "MariaDB user '${DB_USER}' does NOT exist — DB was not initialised by stack.sh"
+    fail "MariaDB user '${DB_USER}' does NOT exist — DB was not initialised by stack-alpine.sh"
   fi
 else
   fail "DB container '${DB_CONTAINER}' is not running — cannot test MariaDB"
@@ -695,8 +695,8 @@ if (( ${#FAILURES[@]} > 0 )); then
   done
   echo ""
   echo -e "${BOLD}Quick remediation hints:${RESET}"
-  echo "  • Stack not fully up?      ./stack.sh status"
-  echo "  • Missing Docker networks?  ./stack.sh start  (creates frontend + starts all stacks)"
+  echo "  • Stack not fully up?      ./stack-alpine.sh status"
+  echo "  • Missing Docker networks?  ./stack-alpine.sh start  (creates frontend + starts all stacks)"
   echo "  • DNS not resolving?        Set KOHA_DOMAIN=.127.0.0.1.nip.io  OR add /etc/hosts entries"
   echo "  • OpenSearch unreachable?   Check: docker logs os01 --tail 50"
   echo "  • Koha not responding?      Check: docker logs ${KOHA_CONTAINER} --tail 50"

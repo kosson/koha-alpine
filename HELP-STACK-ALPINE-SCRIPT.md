@@ -19,15 +19,16 @@ cd /path/to/your/koha-alpine
 |---|---|
 | `start` | Start the full stack (default when no command is given) |
 | `stop` | Stop all services (OpenSearch + Koha stack) |
-| `restart` | Reset DB + recreate Koha container only; skips OpenSearch restart |
+| `restart` | Reset DB + recreate Koha container only; skips OpenSearch restart. In production mode, dropping an existing database requires typing the project name; use `--no-fresh-db` to keep data |
 | `build` | Build images without starting anything |
 | `latest-tag` | Show the latest upstream Koha release tag; `--apply [<tag>]` writes it to `env/.env` |
 | `status` | Show running containers and OpenSearch cluster health |
 | `logs` | Tail Koha container logs |
 | `tls-client-cert` | Generate/reuse MariaDB client TLS cert/key and wire `env/.env` |
-| `backup` | Create a `tar.gz` bundle of `env/` files + MariaDB data |
-| `restore` | Restore `env/` files + MariaDB data from a backup bundle |
-| `reset` | ⚠ Stop everything and remove all containers + named volumes (requires confirmation) |
+| `backup` | Create a `tar.gz` bundle (mode 0600): MariaDB dump, `env/` files, RabbitMQ definitions and `KOHA_BACKUP_ASSET_PATHS`. Koha must be stopped. Set `KOHA_BACKUP_GPG_RECIPIENT` to get a `.gpg` archive. OpenSearch indexes and queued messages are not included |
+| `restore` | Restore a bundle (`.tar.gz` or `.gpg`). See the recovery sections of [Phase F](docs/Alpine-migration/Phase-F-release-operations.md) |
+| `volumes` | Show the Compose project and the exact DB/RabbitMQ volumes selected (read-only; run before any production start, upgrade, backup or restore) |
+| `reset` | ⚠ Stop everything and remove all containers + named volumes. Development only; in production mode it requires typing the project name. Never use in routine operation |
 
 ---
 

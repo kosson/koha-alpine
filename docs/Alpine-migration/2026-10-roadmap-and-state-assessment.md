@@ -178,7 +178,7 @@ end-to-end acceptance gates remain open until their evidence is recorded:
   deferred beyond G7. The three-node OpenSearch fresh-volume rehearsal passes
   green health and TLS/client-auth. Notification services and off-host log
   forwarding are deferred by owner choice and are not required to close G7.
-- [ ] G8: Complete an independent operator walkthrough of the updated runbook.
+- [ ] G8: Complete an independent operator walkthrough of the updated runbook. (2026-11-04: documentation drift fixed, [operator handbook](./operator-handbook.md) and tabletop script written, doc-lint test added; walkthrough by an independent operator and named escalation contacts still pending.)
 - [ ] G9: Record service-owner sign-off and approved scope/exclusions.
 
 See the [acceptance matrix and evidence requirements](./End-to-end-migration-acceptance.md).

@@ -35,6 +35,17 @@ passed for the target release.
    acceptance are complete.
 6. Treat environment files and backup archives as secrets. Do not put real
    credentials in tracked `env/.env`.
+7. Run `./stack-alpine.sh volumes --image-mode prod` before every production
+   start, upgrade, backup, or restore, and pin `KOHA_PROD_PROJECT` to the
+   existing project. Destructive starts require typing the project name.
+8. Production rejects demo credentials and requires `KOHA_PROD_TLS_DIR`
+   (absolute, outside the repository). Backups are GPG-encrypted with
+   `KOHA_BACKUP_GPG_RECIPIENT`, taken with Koha stopped, at least every 48 hours.
+9. After any restore, verify `rabbitmqctl list_stomp_connections` and rebuild
+   OpenSearch; neither is covered by the health check or the backup.
+
+Day-to-day duties, escalation, and the independent walkthrough are in the
+[operator handbook](./operator-handbook.md).
 
 ## Phase A — Scope and record source state
 

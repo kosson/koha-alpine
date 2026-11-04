@@ -120,7 +120,7 @@ If all goes well, start the cluster for the first time to ensure a green light.
 ./raise-from-ground-up.sh
 ```
 
-If the cluster is raised and green (message in Terminal: `[raise-from-ground-up] Cluster status=yellow, nodes=5`), bring it down before the next step `docker compose down -v --remove-orphans`. It will be brought back soon enough by another script in the next step. Remember to go up a level to the root directory if the project: `cd ..`.
+If the cluster is raised and green (message in Terminal: `[raise-from-ground-up] Cluster status=yellow, nodes=5`), bring it down before the next step (rehearsal only; never on a production project) `docker compose down -v --remove-orphans`. It will be brought back soon enough by another script in the next step. Remember to go up a level to the root directory if the project: `cd ..`.
 
 #### Step 4: Build and start Koha stack
 
@@ -454,11 +454,12 @@ For the complete command reference, flag descriptions, and worked examples see
 ./stack-alpine.sh start                           # fresh DB + demo data (dev mode, default)
 ./stack-alpine.sh start --no-fresh-db             # resume with existing database
 ./stack-alpine.sh start --no-demo-data            # fresh DB, empty catalogue
-./stack-alpine.sh restart                         # reset DB + recreate Koha only (OS stays up)
+./stack-alpine.sh restart                         # DEV: reset DB + recreate Koha only (OS stays up)
 ./stack-alpine.sh stop                            # stop the whole stack
 ./stack-alpine.sh status                          # show container health summary
 ./stack-alpine.sh logs                            # tail Koha startup logs
-./stack-alpine.sh reset                           # ⚠ destructive: removes containers + volumes
+./stack-alpine.sh volumes --image-mode prod       # read-only: which project/volumes will be used
+./stack-alpine.sh reset                           # ⚠ destructive, dev only: removes containers + volumes
 ```
 
 ### Building images
@@ -494,8 +495,11 @@ compose project name derive from it automatically.
 
 ### Backup and restore
 
+Production backups must be GPG-encrypted and taken at least every 48 hours (owner policy: RPO 2 days, RTO 24 hours, two-week retention). OpenSearch indexes are rebuilt after restore, not backed up. Full details: [Phase F guide](docs/Alpine-migration/Phase-F-release-operations.md).
+
 ```bash
-./stack-alpine.sh backup                                             # saves to ./backups/
+./stack-alpine.sh backup                                             # Koha must be stopped; saves to ./backups/
+KOHA_BACKUP_GPG_RECIPIENT=<key-id> ./stack-alpine.sh backup         # GPG-encrypted .gpg archive (required for production)
 ./stack-alpine.sh backup --output /tmp/koha-backup.tar.gz
 ./stack-alpine.sh restore backups/koha-backup-20260804T120000Z.tar.gz
 ```
@@ -503,6 +507,8 @@ compose project name derive from it automatically.
 ## SSL Certificate Management
 
 ### Overview
+
+> **Production:** the certificates described here are demo/development material. Production mode requires your own certificates in `KOHA_PROD_TLS_DIR` (absolute path outside the repository) and rejects demo credentials; see [Phase F](docs/Alpine-migration/Phase-F-release-operations.md#koha-to-mariadb-tls).
 
 The Koha Alpine container uses **SSL/TLS encryption for all MariaDB database connections**. The certificates are pre-generated and included in the image at `/etc/mysql/ssl/`.
 
@@ -1246,6 +1252,7 @@ docker compose -f docker-compose-alpinekoha.yml logs db | grep -i error
 docker compose -f docker-compose-alpinekoha.yml exec db ls -la /etc/mysql/ssl/
 
 # Rebuild with fresh certificates
+# DEVELOPMENT ONLY: -v deletes the data volumes. Never run this against production.
 docker compose -f docker-compose-alpinekoha.yml down -v
 docker compose -f docker-compose-alpinekoha.yml build --no-cache
 docker compose -f docker-compose-alpinekoha.yml up -d
@@ -1580,6 +1587,13 @@ The [end-to-end migration acceptance gates](docs/Alpine-migration/End-to-end-mig
 define the additional evidence required before declaring an existing Ubuntu
 installation migrated to Alpine.
 
+Operator documentation map (pick the procedure first):
+
+- [Operator handbook](docs/Alpine-migration/operator-handbook.md): which procedure applies, daily/48-hour duties, escalation, tabletop walkthrough.
+- [Migration/upgrade runbook](docs/Alpine-migration/koha-version-migration-runbook.md): Ubuntu-to-Alpine rehearsal and version upgrades.
+- [Roadmap and state assessment](docs/Alpine-migration/2026-10-roadmap-and-state-assessment.md): current gate status.
+- Rehearsal evidence: [G5 recovery](<docs/TRACKER/2026-10-31 — G5 backup and recovery rehearsal.md>), [G7 security/operations](<docs/TRACKER/2026-10-31 — G7 security and operations audit.md>).
+
 Release validation is intentionally CI-independent. From the repository root,
 run `bash scripts/validate-release-local.sh` to execute the non-project tests,
 validate both Compose configurations, and build the pinned development and
@@ -1588,9 +1602,11 @@ production images without starting a stack. See the
 and [acceptance gates](docs/Alpine-migration/End-to-end-migration-acceptance.md)
 for required evidence and remaining migration rehearsals.
 
-### Scaling & Load Balancing
+### Scaling & Load Balancing (untested ideas)
 
-For multi-server deployment, use:
+> Multi-node or scaled Koha deployment is **outside the validated scope** (see the acceptance gates). The list below is a future design direction and has not been tested.
+
+Possible directions:
 - **Traefik** (included in `traefik/`) for reverse proxy
 - **Separate database** (external MariaDB or managed service)
 - **Shared storage** (NFS for Koha files)
