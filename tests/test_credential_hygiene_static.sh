@@ -39,7 +39,7 @@ for relative in tracked:
     if not relative:
         continue
     path = Path(relative)
-    if path.suffix != ".env" and path.name not in {".env", "defaults.env", "template.env"}:
+    if path.suffix != ".env" and path.name not in {".env", "template.env"}:
         continue
     try:
         lines = (root / path).read_text(errors="replace").splitlines()

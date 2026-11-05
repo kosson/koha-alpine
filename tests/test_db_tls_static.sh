@@ -71,10 +71,10 @@ assert_contains "DBD::mysql verifies server identity by default for MariaDB" \
     "${ROOT}/patches/DBD-mysql-mariadb-connector-tls.patch" "ssl_verify = 1"
 assert_contains "Compose requires transport encryption by default" \
     "${ROOT}/docker-compose-alpinekoha.yml" '--require-secure-transport=${KOHA_DB_REQUIRE_TLS:-ON}'
-assert_contains "environment defaults enable Koha TLS" \
-    "${ROOT}/env/defaults.env" "KOHA_DB_USE_TLS=yes"
-assert_contains "environment defaults require MariaDB TLS" \
-    "${ROOT}/env/defaults.env" "KOHA_DB_REQUIRE_TLS=ON"
+assert_contains "env template enables Koha TLS" \
+    "${ROOT}/env/template.env" "KOHA_DB_USE_TLS=yes"
+assert_contains "env template requires MariaDB TLS" \
+    "${ROOT}/env/template.env" "KOHA_DB_REQUIRE_TLS=ON"
 assert_contains "Koha client config requires TLS in production mode" \
     "${ROOT}/stack-alpine.sh" "Production mode requires KOHA_DB_USE_TLS=yes and KOHA_DB_REQUIRE_TLS=ON."
 assert_contains "MariaDB CLI config verifies server certificates" \

@@ -37,7 +37,7 @@ Skills wise, you need to know how to use a terminal shell, and to use a Linux/GN
 - Sufficient disk space (1.8GB for base image + database volume)
 - At least 16 GB of RAM (OpenSearch cluster is RAM hungry)
 - Network connectivity for initial image build
-- A writable local clone path for Koha source (set `SYNC_REPO` in your local Koha environment file)
+- Disk space for the Koha source code (about 1 GB). By default it is cloned for you into the `koha/` folder of this project; you do not need to prepare anything
 
 ### Start From Zero (Layman Path)
 
@@ -51,7 +51,7 @@ Koha reads `env/.env` by default. It is your own local file: it is created from 
 
 | Value in `env/.env` | Demo / test session | Production |
 |---|---|---|
-| `SYNC_REPO` | Absolute path where the Koha source is (or will be) cloned | Not mounted; the source is baked into the image |
+| `SYNC_REPO` | **You** (the person running the stack) decide. Leave it empty to use the `koha/` folder inside this project (cloned automatically); set an absolute path only to keep the source elsewhere | Not mounted; the source is baked into the image |
 | `KOHA_DB_ROOT_PASSWORD`, `KOHA_DB_PASSWORD`, `KOHA_RABBITMQ_PASS`, `KOHA_PASS` | Run `./scripts/use-demo-credentials.sh` (public `demo-*` values, not secrets) | Your own unique secrets; `demo-*`, `change_me*`, `password` and `koha` are refused |
 | `OPENSEARCH_INITIAL_ADMIN_PASSWORD` | Demo value from the same script (full mode only) | Unique secret, identical in `OpenSearch-3.6/.env` |
 | `KOHA_ALPINE_ELASTICSEARCH` | `no` (Koha only) or `yes` (with OpenSearch) | Same |
@@ -61,7 +61,14 @@ Koha reads `env/.env` by default. It is your own local file: it is created from 
 | `KOHA_PROD_PROJECT` | Not used | Set to the exact existing Compose project name when upgrading, so the data volumes are kept |
 | `KOHA_BACKUP_GPG_RECIPIENT`, `KOHA_BACKUP_ASSET_PATHS` | Not needed | GPG key for encrypted backups; absolute paths of extra assets to back up |
 
-Demo start: `./scripts/use-demo-credentials.sh`, set `SYNC_REPO`, then `./stack-alpine.sh start`.
+Demo start: `./scripts/use-demo-credentials.sh`, then `./stack-alpine.sh start`.
+**Production, in order** (enter your own passwords at step 2, before anything is started):
+
+1. Run any `./stack-alpine.sh` command once (for example `./stack-alpine.sh volumes --image-mode prod`). This only creates `env/.env` from the template; it starts nothing and does not need passwords.
+2. Open `env/.env` and type your own unique values for `KOHA_DB_ROOT_PASSWORD`, `KOHA_DB_PASSWORD`, `KOHA_RABBITMQ_PASS`, `KOHA_PASS` (and `OPENSEARCH_INITIAL_ADMIN_PASSWORD` if you use OpenSearch). Do **not** run `use-demo-credentials.sh`. Set `KOHA_PROD_TLS_DIR` and the other production values from the table above.
+3. Create the TLS files in that folder, for example `./scripts/generate-prod-tls.sh /absolute/path/outside/repo/tls`.
+4. Only now run `./stack-alpine.sh start --image-mode prod`. It refuses to start if a password is empty or a demo value.
+
 Production start: `./stack-alpine.sh volumes --image-mode prod` first, then follow the
 [Production Release, Backup, and Rollback guide](docs/Alpine-migration/Phase-F-release-operations.md)
 and the [operator handbook](docs/Alpine-migration/operator-handbook.md).
@@ -95,7 +102,7 @@ docker network create frontend || true
 ```
 
 Koha reads its settings from `env/.env` by default; no extra configuration path is needed. The file is created automatically from `env/template.env` (and is ignored by Git).
-Edit it (at least `SYNC_REPO`, your local Koha source path). For a **test session**, fill the passwords with the public demo values (they are not secrets):
+`SYNC_REPO` (where the Koha source code lives on your computer) is **optional and set by you**: leave it empty and the script clones Koha into the `koha/` folder of this project; fill it only to point to a Koha checkout you already have or want somewhere else. For a **test session**, fill the passwords with the public demo values (they are not secrets):
 
 ```bash
 ./scripts/use-demo-credentials.sh
@@ -351,7 +358,7 @@ cd /path/to/your/koha-alpine
 ./scripts/use-demo-credentials.sh
 
 # 2. Edit env/.env (minimum required before first start)
-# - set SYNC_REPO to your local koha path
+# - SYNC_REPO: optional, leave empty to use ./koha (set by you only if the source lives elsewhere)
 
 # 3. Build the Alpine image (first run or after Dockerfile changes)
 docker compose -f docker-compose-alpinekoha.yml build
@@ -748,7 +755,7 @@ nano env/.env
 
 Mandatory first-start edits:
 
-1. `SYNC_REPO` must point to your local Koha source directory.
+1. `SYNC_REPO` is optional and set by you: empty means the `koha/` folder of this project (cloned automatically); otherwise it must point to your Koha source directory.
 2. Set `KOHA_DB_ROOT_PASSWORD`, `KOHA_DB_PASSWORD`, and `KOHA_RABBITMQ_PASS` to unique local secrets.
 3. Set `KOHA_PASS` or `KOHA_ADMIN_PASS` to the initial Koha superlibrarian password.
 
@@ -760,7 +767,7 @@ wrapper and `netcheck.sh` use `env/.env` unless `KOHA_ENV_FILE` is exported.
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `SYNC_REPO` | `/mnt/beckie2/DEVELOPMENT/koha-alpine/koha` | Path to Koha source code (mounted into container) |
+| `SYNC_REPO` | empty = `./koha` | Set by you, optional: path to Koha source code (mounted into container in dev mode) |
 | `KOHA_INSTANCE` | `kohadev` | Library instance name |
 | `KOHA_DB_PASSWORD` | Required; no default | Koha database password |
 | `KOHA_DB_ROOT_PASSWORD` | Required; no default | Database root password |
