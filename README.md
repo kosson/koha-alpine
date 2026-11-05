@@ -45,6 +45,8 @@ Use this path if this is your first run on a machine.
 
 #### Step 0: Which `env/.env` values do I need? (Demo vs Production)
 
+**In plain words:** `env/.env` is your personal settings sheet (passwords, ports, paths). You do not create or copy it: the first time you run the script it makes `env/.env` for you from `env/template.env`, which is the blank form shipped with the project. Your sheet stays on your computer only; Git ignores it, so updating the project (`git pull`) never overwrites it and your passwords are never uploaded. If you ever want to start over with a clean sheet, delete `env/.env` and run the script again.
+
 Koha reads `env/.env` by default. It is your own local file: it is created from `env/template.env` the first time you run `./stack-alpine.sh` or `./scripts/use-demo-credentials.sh`, and Git ignores it, so your passwords are never committed. Only the values below differ between a test session and a real deployment.
 
 | Value in `env/.env` | Demo / test session | Production |
