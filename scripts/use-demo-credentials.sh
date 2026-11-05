@@ -4,6 +4,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 target="${1:-${KOHA_ENV_FILE:-${root}/env/.env}}"
+[[ -f "${target}" || "${target}" != "${root}/env/.env" ]] || cp "${root}/env/template.env" "${target}"
 [[ -f "${target}" ]] || { echo "Not found: ${target}" >&2; exit 1; }
 while IFS='=' read -r key value; do
   if grep -q "^${key}=" "${target}"; then

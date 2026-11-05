@@ -3,6 +3,8 @@
 koha/
 
 # Runtime secrets and local overrides
+env/.env
+/.env
 env/.env.local
 
 # OpenSearch TLS certificates (generated locally)

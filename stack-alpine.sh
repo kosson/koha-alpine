@@ -27,6 +27,10 @@ KOHA_ENV_FILE="${KOHA_ENV_FILE:-${SCRIPT_DIR}/env/.env}"
 if [[ "${KOHA_ENV_FILE}" != /* ]]; then
   KOHA_ENV_FILE="$(cd "$(dirname "${KOHA_ENV_FILE}")" && pwd)/$(basename "${KOHA_ENV_FILE}")"
 fi
+if [[ ! -f "${KOHA_ENV_FILE}" && "${KOHA_ENV_FILE}" == "${SCRIPT_DIR}/env/.env" && -f "${SCRIPT_DIR}/env/template.env" ]]; then
+  cp "${SCRIPT_DIR}/env/template.env" "${KOHA_ENV_FILE}"
+  echo "Created env/.env from env/template.env (local file, not tracked by Git)." >&2
+fi
 KOHA_PROJECT_DIR="${SCRIPT_DIR}"
 KOHA_DEFAULT_REPO_URL="https://git.koha-community.org/Koha-community/Koha.git"
 MARIADB_SSL_DIR="${SCRIPT_DIR}/files-alpine/mariadb-ssl"
