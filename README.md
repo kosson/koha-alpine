@@ -232,10 +232,11 @@ container).
 
 Login defaults come from `env/.env`:
 
-1. Username: `KOHA_USER`
-2. Password: `KOHA_PASS`
+1. Username: `admin` (`KOHA_ADMIN_USER`)
+2. Password: `KOHA_ADMIN_PASS`, or `KOHA_PASS` if it is empty
 
-By default is user `koha` and password `koha`.
+With the demo credentials the password is `demo-koha-password`. `KOHA_USER`
+(`koha`) is only the Koha instance/database user, not a staff login.
 
 #### If you need to fully restart from zero later
 
@@ -397,8 +398,8 @@ and assumes pure `mod_cgi`-only serving; treat it as legacy/secondary.
 
 By default, staff login uses values from `env/.env`:
 
-1. Username: `KOHA_USER` (commonly `koha`)
-2. Password: `KOHA_PASS`
+1. Username: `admin` (`KOHA_ADMIN_USER`; not `KOHA_USER`)
+2. Password: `KOHA_ADMIN_PASS`, or `KOHA_PASS` if it is empty
 
 Use the staff interface at [http://localhost:8081](http://localhost:8081).
 

@@ -339,6 +339,21 @@ configure_koha_languages() {
     install_languages+=("${lang}")
   done
 
+  # The production image has no translation sources (misc/translator/po), so
+  # packs cannot be installed at runtime; keep only languages already present.
+  if [[ "${KOHA_IMAGE_MODE}" == "prod" ]] && (( ${#install_languages[@]} > 0 )); then
+    local -a kept=()
+    for lang in "${languages[@]}"; do
+      if [[ "${lang}" == "en" ]] || koha_compose exec -T koha bash -lc "test -d /usr/share/koha/intranet/htdocs/intranet-tmpl/prog/${lang} && test -d /usr/share/koha/opac/htdocs/opac-tmpl/bootstrap/${lang}" >/dev/null 2>&1; then
+        kept+=("${lang}")
+      else
+        warn "Production image: translation pack '${lang}' is not baked in; skipping it."
+      fi
+    done
+    normalized_languages="$(IFS=,; echo "${kept[*]}")"
+    install_languages=()
+  fi
+
   if (( ${#install_languages[@]} > 0 )); then
     wait_translation_runtime
     for lang in "${install_languages[@]}"; do
