@@ -45,7 +45,7 @@ Use this path if this is your first run on a machine.
 
 #### Step 0: Which `env/.env` values do I need? (Demo vs Production)
 
-**In plain words:** `env/.env` is your personal settings sheet (passwords, ports, paths). You do not create or copy it: the first time you run `./stack-alpine.sh` (any command, e.g. `start`) or `./scripts/use-demo-credentials.sh`, that script makes `env/.env` for you from `env/template.env`, which is the blank form shipped with the project. Your sheet stays on your computer only; Git ignores it, so updating the project (`git pull`) never overwrites it and your passwords are never uploaded. If you ever want to start over with a clean sheet, delete `env/.env` and run the script again.
+**In plain words:** `env/.env` is your personal settings sheet (passwords, ports, paths). Run `./stack-alpine.sh init` to create it from `env/template.env`, the form shipped with the project. An existing file is kept unchanged. Other stack commands and `./scripts/use-demo-credentials.sh` also create the default file if it is missing. Git ignores your local file, but protect it like any other file containing passwords. If you need a clean sheet, back up any settings you need, delete `env/.env`, and run `init` again.
 
 Koha reads `env/.env` by default. It is your own local file: it is created from `env/template.env` the first time you run `./stack-alpine.sh` or `./scripts/use-demo-credentials.sh`, and Git ignores it, so your passwords are never committed. Only the values below differ between a test session and a real deployment.
 
@@ -64,12 +64,13 @@ Koha reads `env/.env` by default. It is your own local file: it is created from 
 Demo start: `./scripts/use-demo-credentials.sh`, then `./stack-alpine.sh start`.
 **Production, in order** (enter your own passwords at step 2, before anything is started):
 
-1. Run any `./stack-alpine.sh` command once (for example `./stack-alpine.sh volumes --image-mode prod`). This only creates `env/.env` from the template; it starts nothing and does not need passwords.
+1. Run `./stack-alpine.sh init` to create `env/.env` from the template if missing. It preserves an existing file and starts nothing.
 2. Open `env/.env` and type your own unique values for `KOHA_DB_ROOT_PASSWORD`, `KOHA_DB_PASSWORD`, `KOHA_RABBITMQ_PASS`, `KOHA_PASS` (and `OPENSEARCH_INITIAL_ADMIN_PASSWORD` if you use OpenSearch). Do **not** run `use-demo-credentials.sh`. Set `KOHA_PROD_TLS_DIR` and the other production values from the table above.
-3. Create the TLS files in that folder, for example `./scripts/generate-prod-tls.sh /absolute/path/outside/repo/tls`.
+3. Generate the TLS files, for example `./scripts/generate-prod-tls.sh /absolute/path/outside/repo/tls`. The final `tls` directory must **not already exist**, even if empty; the script creates it. Choose a new path where the adjacent `tls.ca-private` directory does not exist either. Use that same `tls` path for `KOHA_PROD_TLS_DIR`.
 4. Only now run `./stack-alpine.sh start --image-mode prod`. It refuses to start if a password is empty or a demo value.
 
-Production start: `./stack-alpine.sh volumes --image-mode prod` first, then follow the
+After setting `KOHA_PROD_TLS_DIR`, inspect the production volume identities with
+`./stack-alpine.sh volumes --image-mode prod`, then follow the
 [Production Release, Backup, and Rollback guide](docs/Alpine-migration/Phase-F-release-operations.md)
 and the [operator handbook](docs/Alpine-migration/operator-handbook.md).
 
@@ -289,7 +290,7 @@ The first should be run prior to anything else, and the second when you made som
 
 #### OpenSearch credential drift note (important)
 
-If `OPENSEARCH_INITIAL_ADMIN_PASSWORD` drifts between `env/.env` and `OpenSearch-3.6/.env`, OpenSearch can stay green while Basic Auth starts failing with HTTP 401. The `os01` health check is certificate-based, so it will not detect this on its own.
+The password in `OpenSearch-3.6/.env` can differ from the password stored in an existing OpenSearch security index, even when it matches the value in `env/.env`. The cluster can be green while Basic Auth fails with HTTP 401: the `os01` health check uses a certificate, not the admin password.
 
 Symptoms are usually:
 
@@ -297,22 +298,17 @@ Symptoms are usually:
 - `curl -u admin:<password>` returns 401.
 - Koha or Dashboards show auth errors even though `os01` is running.
 
-`./stack-alpine.sh start` now self-heals this case before Koha starts: it syncs Koha's `ELASTIC_OPTIONS` with `OpenSearch-3.6/.env`, probes the cluster, and reruns `initial_api_calls.sh` if OpenSearch still answers 401.
+`./stack-alpine.sh start` checks cluster health using the admin certificate,
+then verifies Basic Auth using the password in `OpenSearch-3.6/.env`. On
+authentication failure it stops with an HTTP 401 message; it does not
+automatically modify cluster users or role mappings.
 
-For a fully clean recovery, reset and rebuild OpenSearch from zero:
-
-```bash
-docker pull opensearchproject/opensearch:3.6.0
-cd OpenSearch-3.6
-./raise-from-ground-up.sh
-```
-
-If you need an in-place live credential resync on an already running cluster, use:
-
-```bash
-set -a && source .env && set +a && bash initial_api_calls.sh
-docker compose up -d --force-recreate os01
-```
+To recover, restore the actual cluster admin password in both environment
+files, or coordinate an admin-password rotation with the cluster operator.
+Changing an environment file alone does **not** update an existing security
+index. Check dependent clients and Dashboards credentials when rotating
+passwords. Do not reset the cluster to fix a password mismatch: a reset can
+destroy existing data.
 
 #### Reindexing Koha records into OpenSearch
 
@@ -330,16 +326,12 @@ Keep these values aligned every time you rotate credentials:
 - `env/.env` -> `OPENSEARCH_INITIAL_ADMIN_PASSWORD`
 - `OpenSearch-3.6/.env` -> `OPENSEARCH_INITIAL_ADMIN_PASSWORD`
 - `env/.env` -> `ELASTIC_OPTIONS` (`<userinfo>admin:...`)
-- `OpenSearch-3.6/assets/dashboards/opensearch_dashboards.yml` -> `opensearch.password`
+- The running cluster's stored admin password, and any separate Dashboards
+  service credentials and clients affected by the rotation.
 
-After changing credentials, apply and refresh:
-
-```bash
-cd OpenSearch-3.6
-set -a && source .env && set +a && bash initial_api_calls.sh
-docker compose up -d --force-recreate os01
-docker compose ps os01 dashboards
-```
+The generated `OpenSearch-3.6/assets/local-config/` files are local startup
+configuration; changing them does not by itself update a running security
+index. Coordinate any live changes with the cluster operator.
 
 Recommended check after you start all the services:
 
@@ -931,10 +923,37 @@ Notes:
 
 Use this for immutable, version-pinned runtime builds.
 
+#### Before you build or start
+
+1. **Prepare the local environment file.** From the project directory, run:
+
+   ```bash
+   ./stack-alpine.sh init
+   ```
+
+   This creates a missing `env/.env` from `env/template.env`, without starting containers, creating volumes or generating credentials or TLS files. If the file already exists, it is left unchanged. If you use a
+   custom `KOHA_ENV_FILE`, create that file yourself; `init` checks that it exists but does not create it.
+2. **Before the first start**, open `env/.env` and set your own unique, strong values for `KOHA_DB_ROOT_PASSWORD`, `KOHA_DB_PASSWORD`, `KOHA_RABBITMQ_PASS` and `KOHA_PASS`. The initial staff username is `admin` by default, and its password is `KOHA_PASS` unless `KOHA_ADMIN_PASS` is set. Do not run `scripts/use-demo-credentials.sh` for production.
+3. Set `KOHA_PROD_TLS_DIR` in `env/.env` to an absolute path **outside the repository** for your deployment's MariaDB TLS files. For example, choose `/home/your-user/koha-prod-tls`, replacing `your-user` with your actual
+   username. To generate new files, run:
+
+   ```bash
+   ./scripts/generate-prod-tls.sh /home/your-user/koha-prod-tls
+   ```
+
+   Use the same path in both places. **Do not create the final `koha-prod-tls` directory yourself:** the generator creates it. It refuses to run if that path already exists, even if the directory is empty, and
+   reports `Already exists`. Again, do not create the path by hand. Choose where and pass it to the script. Should ne a path outside the cloned repository and update `KOHA_PROD_TLS_DIR` to match before retrying.
+
+   Also choose a path whose adjacent `koha-prod-tls.ca-private` directory does not exist: the generator does not refuse an existing CA directory and could overwrite files in it. It creates that directory for the CA signing key; keep the key secure and do not mount it into containers.
+4. If using OpenSearch, set `KOHA_ALPINE_ELASTICSEARCH=yes` and make `OPENSEARCH_INITIAL_ADMIN_PASSWORD` match the cluster's password in `OpenSearch-3.6/.env`. Otherwise set `KOHA_ALPINE_ELASTICSEARCH=no`.
+5. Run `./stack-alpine.sh volumes --image-mode prod` to inspect the selected project and volume identities. For an existing deployment, set `KOHA_PROD_PROJECT` to its exact project name to preserve its volumes.
+
+See [Step 0](#step-0-which-envenv-values-do-i-need-demo-vs-production) for the configuration table, and the
+[production operations guide](docs/Alpine-migration/Phase-F-release-operations.md) for release, backup and TLS requirements. Changing passwords in `env/.env` after a database or broker volume is initialized does not itself rotate those credentials.
+
 #### Step 1 — select the Koha release you want to bake in
 
-`KOHA_GIT_TAG` in `env/.env` is the **single source of truth** for which Koha version is
-baked into the prod image. Set it with the `latest-tag` helper before every prod build.
+`KOHA_GIT_TAG` in `env/.env` is the **single source of truth** for which Koha version is baked into the prod image. Set it with the `latest-tag` helper before every prod build.
 
 ```bash
 # See what the current upstream latest release is (no changes to env/.env)
@@ -948,7 +967,8 @@ baked into the prod image. Set it with the `latest-tag` helper before every prod
 # The leading 'v' is optional: --apply 25.11.06-1 works the same way
 ```
 
-Available tags can be listed with:
+Available tags can be listed with the following command also:
+
 ```bash
 git ls-remote --tags https://git.koha-community.org/Koha-community/Koha.git \
   | grep 'refs/tags/v2' | grep -v '\^{}' \

@@ -42,6 +42,49 @@ echo ""
 
 assert_contains "help mentions backup command" "backup      Create a tar.gz backup bundle for env files + MariaDB data"
 assert_contains "help mentions restore command" "restore     Restore env files + MariaDB data from a backup bundle"
+if python3 - "${STACK_SH}" <<'PY'
+import errno
+import os
+import pty
+import subprocess
+import sys
+
+env = dict(os.environ, KOHA_ENV_FILE="/dev/null")
+command = ["bash", sys.argv[1], "--help"]
+plain = subprocess.check_output(command, env=env)
+master, slave = pty.openpty()
+try:
+    process = subprocess.Popen(command, stdout=slave, stderr=subprocess.PIPE, env=env)
+    os.close(slave)
+    slave = -1
+    terminal = bytearray()
+    while True:
+        try:
+            chunk = os.read(master, 4096)
+        except OSError as exc:
+            if exc.errno != errno.EIO:
+                raise
+            break
+        if not chunk:
+            break
+        terminal.extend(chunk)
+    _, stderr = process.communicate()
+    if process.returncode:
+        sys.stderr.buffer.write(stderr)
+        raise SystemExit(process.returncode)
+finally:
+    os.close(master)
+    if slave != -1:
+        os.close(slave)
+
+assert b"Usage:" in plain and b"\x1b" not in plain and b"\\033" not in plain
+assert b"\x1b[1mUsage:\x1b[0m" in terminal and b"\\033" not in terminal
+PY
+then
+    ok "help uses ANSI styling on terminals and plain text when redirected"
+else
+    not_ok "help uses ANSI styling on terminals and plain text when redirected"
+fi
 assert_contains "dispatcher handles backup" "backup)"
 assert_contains "dispatcher handles restore" "restore)"
 assert_contains "backup root is defined" 'BACKUP_ROOT="${SCRIPT_DIR}/backups"'

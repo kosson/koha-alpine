@@ -17,6 +17,7 @@ cd /path/to/your/koha-alpine
 
 | Command | Description |
 |---|---|
+| `init` | Create the default `env/.env` from the template if missing; preserve an existing file. Starts no services. A custom `KOHA_ENV_FILE` must already exist |
 | `start` | Start the full stack (default when no command is given) |
 | `stop` | Stop all services (OpenSearch + Koha stack) |
 | `restart` | Reset DB + recreate Koha container only; skips OpenSearch restart. In production mode, dropping an existing database requires typing the project name; use `--no-fresh-db` to keep data |

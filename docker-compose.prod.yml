@@ -25,6 +25,9 @@ services:
             - ${KOHA_PROD_TLS_DIR:?KOHA_PROD_TLS_DIR must point to deployment-specific TLS files outside the repository}/client-key.pem:/etc/mysql/ssl/client-key.pem:ro
         environment:
             PERL5LIB: /opt/koha-perl/lib/perl5:/kohadevbox/koha:/kohadevbox/koha/lib
+            KOHA_DB_TLS_CA_CERTIFICATE: /etc/mysql/ssl/ca-cert.pem
+            KOHA_DB_TLS_CLIENT_CERTIFICATE: /etc/mysql/ssl/client-cert.pem
+            KOHA_DB_TLS_CLIENT_KEY: /etc/mysql/ssl/client-key.pem
             COVERAGE: ""
             CPAN: "no"
             EXTRA_CPAN: ""

@@ -2,6 +2,7 @@
 # stack-alipne.sh — Manage the Alpine Koha stack + optional OpenSearch/Traefik services
 #
 # Usage: ./stack-alipne.sh <command> [options]
+#   init      Create the local environment file if missing
 #   start     Build (if requested) and start the full stack (default)
 #   stop      Stop all services gracefully
 #   restart   Quick restart: reset DB + recreate Koha container (no OS restart)
@@ -27,9 +28,27 @@ KOHA_ENV_FILE="${KOHA_ENV_FILE:-${SCRIPT_DIR}/env/.env}"
 if [[ "${KOHA_ENV_FILE}" != /* ]]; then
   KOHA_ENV_FILE="$(cd "$(dirname "${KOHA_ENV_FILE}")" && pwd)/$(basename "${KOHA_ENV_FILE}")"
 fi
+if [[ "${1:-}" == "init" && $# -ne 1 ]]; then
+  echo "init takes no options. Run '$(basename "$0") --help' for usage." >&2
+  exit 1
+fi
 if [[ ! -f "${KOHA_ENV_FILE}" && "${KOHA_ENV_FILE}" == "${SCRIPT_DIR}/env/.env" && -f "${SCRIPT_DIR}/env/template.env" ]]; then
+  if [[ -e "${KOHA_ENV_FILE}" || -L "${KOHA_ENV_FILE}" ]]; then
+    echo "Cannot create environment file: ${KOHA_ENV_FILE} already exists and is not a regular file." >&2
+    exit 1
+  fi
   cp "${SCRIPT_DIR}/env/template.env" "${KOHA_ENV_FILE}"
   echo "Created env/.env from env/template.env (local file, not tracked by Git)." >&2
+fi
+if [[ "${1:-}" == "init" ]]; then
+  if [[ ! -f "${KOHA_ENV_FILE}" ]]; then
+    echo "Environment file not found: ${KOHA_ENV_FILE}." >&2
+    echo "Create it from ${SCRIPT_DIR}/env/template.env or select an existing KOHA_ENV_FILE." >&2
+    exit 1
+  fi
+  echo "Environment file ready: ${KOHA_ENV_FILE} (existing settings are preserved)."
+  echo "Edit this file to configure the stack; set production passwords and TLS before starting."
+  exit 0
 fi
 KOHA_PROJECT_DIR="${SCRIPT_DIR}"
 KOHA_DEFAULT_REPO_URL="https://git.koha-community.org/Koha-community/Koha.git"
@@ -39,8 +58,8 @@ MARIADB_SSL_DIR="${SCRIPT_DIR}/files-alpine/mariadb-ssl"
 # Colour helpers
 # ---------------------------------------------------------------------------
 if [[ -t 1 ]]; then
-  RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
-  BLUE='\033[0;34m'; CYAN='\033[0;36m'; BOLD='\033[1m'; RESET='\033[0m'
+  RED=$'\033[0;31m'; GREEN=$'\033[0;32m'; YELLOW=$'\033[1;33m'
+  BLUE=$'\033[0;34m'; CYAN=$'\033[0;36m'; BOLD=$'\033[1m'; RESET=$'\033[0m'
 else
   RED=''; GREEN=''; YELLOW=''; BLUE=''; CYAN=''; BOLD=''; RESET=''
 fi
@@ -886,10 +905,13 @@ sync_koha_opensearch_credentials() {
   ELASTIC_OPTIONS="$(OPENSEARCH_ADMIN_PASSWORD="${OS_ADMIN_PASS}" ELASTIC_OPTIONS="${KOHA_ELASTIC_OPTIONS}" python3 - <<'PY'
 import os
 import re
+from xml.sax.saxutils import escape
 
 options = os.environ["ELASTIC_OPTIONS"]
 password = os.environ["OPENSEARCH_ADMIN_PASSWORD"]
-synced = re.sub(r'(<userinfo>admin:)[^<]*(</userinfo>)', r'\1' + password + r'\2', options, count=1)
+synced = re.sub(r'(<userinfo>admin:)[^<]*(</userinfo>)',
+                lambda match: match.group(1) + escape(password) + match.group(2),
+                options, count=1)
 print(synced)
 PY
 )"
@@ -915,25 +937,10 @@ ensure_opensearch_auth() {
   fi
 
   if [[ "${auth_code}" == "401" ]]; then
-    warn "OpenSearch returned HTTP 401. Reapplying security config and recreating os01..."
-    pushd "${OPENSEARCH_DIR}" > /dev/null
-    set -a
-    source .env
-    set +a
-    bash ./initial_api_calls.sh
-    docker compose up -d --force-recreate os01
-    popd > /dev/null
-
-    wait_opensearch_green
-
-    auth_code="$(curl -ks -o /dev/null -w '%{http_code}' -u "admin:${OS_ADMIN_PASS}" \
-      https://localhost:9200/_cluster/health?pretty || true)"
-    [[ "${auth_code}" == "200" ]] || die "OpenSearch auth still returns HTTP ${auth_code} after security resync."
-    ok "OpenSearch auth resynced and verified."
-    return 0
+    die "OpenSearch admin authentication failed (HTTP 401). The password in OpenSearch-3.6/.env may not match the existing cluster. Restore the correct password or coordinate a credential rotation; see the README OpenSearch credential drift note."
   fi
 
-  warn "OpenSearch auth probe returned HTTP ${auth_code}; continuing with current credentials."
+  die "OpenSearch auth probe failed (HTTP ${auth_code:-unknown}); check the cluster and its credentials."
 }
 
 # ---------------------------------------------------------------------------
@@ -1016,22 +1023,30 @@ start_opensearch_dashboards() {
 
 wait_opensearch_green() {
   log "Waiting for OpenSearch cluster to reach green status..."
-  warn "This may take up to 5 minutes on first start (security plugin initialises)."
-  local attempts=0 max=72  # 6 minutes (72 × 5 s)
+  warn "This may take up to 6 minutes on first start (security plugin initialises)."
+  local attempts=0 max=72 response body code last_code=unknown
   while (( attempts < max )); do
-    if curl -sk -u "admin:${OS_ADMIN_PASS}" \
-        https://localhost:9200/_cluster/health 2>/dev/null \
-        | grep -q '"status":"green"'; then
+    response="$(curl -sk --connect-timeout 5 --max-time 10 \
+        --cert "${OPENSEARCH_DIR}/assets/ssl/admin.pem" \
+        --key "${OPENSEARCH_DIR}/assets/ssl/admin-key.pem" \
+        -w $'\n%{http_code}' https://localhost:9200/_cluster/health 2>/dev/null || true)"
+    code="${response##*$'\n'}"
+    body="${response%$'\n'*}"
+    last_code="${code:-unknown}"
+    if [[ "${code}" == "200" ]] && printf '%s' "${body}" | grep -Eq '"status"[[:space:]]*:[[:space:]]*"green"'; then
       echo ""
       ok "OpenSearch cluster is green."
       return 0
+    fi
+    if [[ "${code}" == "401" || "${code}" == "403" ]]; then
+      die "OpenSearch cluster health certificate authentication failed (HTTP ${code}); check the admin certificate and cluster security configuration."
     fi
     (( ++attempts ))
     printf "\r  [%d/%d] waiting..." "${attempts}" "${max}"
     sleep 5
   done
   echo ""
-  die "OpenSearch cluster did not reach green status after $(( max * 5 )) seconds."
+  die "OpenSearch cluster did not reach green status after $(( max * 5 )) seconds of retries (last HTTP ${last_code})."
 }
 
 stop_opensearch() {
@@ -1473,6 +1488,7 @@ ${BOLD}Usage:${RESET}
   $(basename "$0") <command> [options]
 
 ${BOLD}Commands:${RESET}
+  init        Create env/.env from the template if missing; preserve existing settings
   start       Start the full stack (default when no command given)
   stop        Stop all services (OpenSearch + Koha stack)
   restart     Quick restart: reset DB + recreate Koha container only
@@ -1534,6 +1550,7 @@ ${BOLD}Koha language automation (env/.env):${RESET}
   KOHA_TRANSLATIONS_REINSTALL  yes to reinstall packs on every start, no to install missing only
 
 ${BOLD}Examples:${RESET}
+  $(basename "$0") init                     # Prepare the local environment file
   $(basename "$0") start                    # Fresh DB + demo data, follow logs
   $(basename "$0") start --image-mode prod --koha-version 26.11.00 --koha-ref v26.11.00
   $(basename "$0") start --no-demo-data     # Fresh DB, clean catalogue (no sample records)

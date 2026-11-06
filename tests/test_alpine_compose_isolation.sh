@@ -104,6 +104,51 @@ else
     not_ok "main external env file is also used as the Koha container env file by default"
 fi
 
+if PROD_CONFIG="$(
+    env \
+        SYNC_REPO="${ROOT_DIR}/koha" \
+        KOHA_CONTAINER_ENV_FILE="${TEST_ENV_FILE}" \
+        KOHA_DB_TLS_CA_CERTIFICATE= \
+        KOHA_DB_TLS_CLIENT_CERTIFICATE= \
+        KOHA_DB_TLS_CLIENT_KEY= \
+        KOHA_PROD_TLS_DIR=/tmp/koha-test-tls \
+        KOHA_INSTANCE=kohadev \
+        KOHA_DOMAIN=.example.invalid \
+        KOHA_INTRANET_PREFIX= \
+        KOHA_INTRANET_SUFFIX=-intra \
+        KOHA_OPAC_PREFIX= \
+        KOHA_OPAC_SUFFIX= \
+        MANA_URL=https://mana-kb.koha-community.org \
+        LOCAL_USER_ID=1000 \
+        KOHA_RELEASE_VERSION=test \
+        KOHA_RELEASE_REF=test \
+        docker compose \
+            --project-name "${PROJECT_NAME}" \
+            --env-file "${TEST_ENV_FILE}" \
+            --file "${COMPOSE_FILE}" \
+            --file "${ROOT_DIR}/docker-compose.prod.yml" \
+            config --format json
+)"; then
+    if python3 -c '
+import json, sys
+service = json.load(sys.stdin)["services"]["koha"]
+expected = {
+    "KOHA_DB_TLS_CA_CERTIFICATE": "/etc/mysql/ssl/ca-cert.pem",
+    "KOHA_DB_TLS_CLIENT_CERTIFICATE": "/etc/mysql/ssl/client-cert.pem",
+    "KOHA_DB_TLS_CLIENT_KEY": "/etc/mysql/ssl/client-key.pem",
+}
+assert all(service["environment"].get(key) == value for key, value in expected.items())
+assert all(any(mount.get("target") == value and mount.get("read_only") for mount in service["volumes"]) for value in expected.values())
+' <<<"${PROD_CONFIG}"; then
+        ok "production supplies and mounts all TLS client paths even when env values are empty"
+    else
+        not_ok "production supplies and mounts all TLS client paths even when env values are empty"
+    fi
+else
+    not_ok "production Compose configuration renders"
+    echo "${PROD_CONFIG}"
+fi
+
 if grep -Fq '"stop_grace_period": "1m0s"' <<<"${CONFIG}"; then
     ok "Koha receives a 60-second graceful-stop window"
 else
