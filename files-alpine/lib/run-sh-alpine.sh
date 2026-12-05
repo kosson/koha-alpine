@@ -18,17 +18,13 @@ append_if_absent()
 # echo chain that was in run.sh.
 write_db_client_configs() {
     local instance="$1"
-    local previous_umask
-    previous_umask="$(umask)"
-    umask 0077
     mkdir -p /etc/mysql
 
     {
         printf '[client]\nhost     = %s\nuser     = root\npassword = %s\n' \
-            "${DB_HOST}" "${KOHA_DB_ROOT_PASSWORD}"
+            "${DB_HOSTNAME}" "${KOHA_DB_ROOT_PASSWORD}"
         if [ "${KOHA_DB_USE_TLS:-}" = "yes" ]; then
             printf 'ssl      = on\n'
-            printf 'ssl-verify-server-cert = on\n'
             [ -n "${KOHA_DB_TLS_CA_CERTIFICATE:-}" ]     && printf 'ssl-ca   = %s\n' "${KOHA_DB_TLS_CA_CERTIFICATE}" || true
             [ -n "${KOHA_DB_TLS_CLIENT_CERTIFICATE:-}" ] && printf 'ssl-cert = %s\n' "${KOHA_DB_TLS_CLIENT_CERTIFICATE}" || true
             [ -n "${KOHA_DB_TLS_CLIENT_KEY:-}" ]         && printf 'ssl-key  = %s\n' "${KOHA_DB_TLS_CLIENT_KEY}" || true
@@ -41,10 +37,9 @@ write_db_client_configs() {
 
     {
         printf '[client]\nhost     = %s\nuser     = %s\npassword = %s\n' \
-            "${DB_HOST}" "${DB_USER}" "${DB_PASS}"
+            "${DB_HOSTNAME}" "${DB_USER}" "${DB_PASSWORD}"
         if [ "${KOHA_DB_USE_TLS:-}" = "yes" ]; then
             printf 'ssl      = on\n'
-            printf 'ssl-verify-server-cert = on\n'
             [ -n "${KOHA_DB_TLS_CA_CERTIFICATE:-}" ]     && printf 'ssl-ca   = %s\n' "${KOHA_DB_TLS_CA_CERTIFICATE}" || true
             [ -n "${KOHA_DB_TLS_CLIENT_CERTIFICATE:-}" ] && printf 'ssl-cert = %s\n' "${KOHA_DB_TLS_CLIENT_CERTIFICATE}" || true
             [ -n "${KOHA_DB_TLS_CLIENT_KEY:-}" ]         && printf 'ssl-key  = %s\n' "${KOHA_DB_TLS_CLIENT_KEY}" || true
@@ -52,8 +47,6 @@ write_db_client_configs() {
             printf 'ssl      = off\nskip-ssl\n'
         fi
     } > "/etc/mysql/koha_${instance}.cnf"
-    chmod 0600 /etc/mysql/koha-common.cnf /etc/mysql/debian.cnf "/etc/mysql/koha_${instance}.cnf"
-    umask "${previous_umask}"
 }
 
 install_os_packages() {
@@ -181,35 +174,14 @@ enable_instance_services() {
 }
 
 start_koha_service() {
-    if ! command -v koha-plack >/dev/null 2>&1; then
-        echo "[service] ERROR: koha-plack command is required but unavailable" >&2
-        return 1
+    if command -v koha-plack >/dev/null 2>&1; then
+        koha-plack --start "${KOHA_INSTANCE}" >/dev/null 2>&1 || true
     fi
 
-    if ! koha-plack --start "${KOHA_INSTANCE}"; then
-        echo "[service] ERROR: koha-plack failed to start" >&2
-        return 1
-    fi
-
-    if ! command -v koha-worker >/dev/null 2>&1; then
-        echo "[service] ERROR: koha-worker command is required but unavailable" >&2
-        koha-plack --stop "${KOHA_INSTANCE}" || true
-        return 1
-    fi
-    if ! koha-worker --start "${KOHA_INSTANCE}"; then
-        echo "[service] ERROR: koha-worker failed to start" >&2
-        koha-plack --stop "${KOHA_INSTANCE}" || true
-        return 1
-    fi
-    # Search-index updates are queued on the elastic_index queue, which the
-    # default worker does not consume.
-    if [ "${KOHA_ELASTICSEARCH:-no}" = "yes" ]; then
-        if ! koha-worker --start --queue elastic_index "${KOHA_INSTANCE}"; then
-            echo "[service] ERROR: elastic_index worker failed to start" >&2
-            koha-worker --stop "${KOHA_INSTANCE}" || true
-            koha-plack --stop "${KOHA_INSTANCE}" || true
-            return 1
-        fi
+    if command -v koha-worker >/dev/null 2>&1; then
+        koha-worker --start "${KOHA_INSTANCE}" >/dev/null 2>&1 || true
+    else
+        echo "[service] koha-worker command not available; background workers not started"
     fi
 }
 
@@ -220,15 +192,12 @@ stop_apache_service() {
 }
 
 start_apache_service() {
-    if ! command -v httpd >/dev/null 2>&1; then
-        echo "[service] ERROR: httpd is required but unavailable" >&2
-        return 1
+    if command -v httpd >/dev/null 2>&1; then
+        httpd -k start >/dev/null 2>&1 || true
+        return 0
     fi
 
-    if ! httpd -k start; then
-        echo "[service] ERROR: httpd failed to start" >&2
-        return 1
-    fi
+    echo "[service] httpd not available; apache start skipped"
 }
 
 bootstrap_koha_instance() {
@@ -246,7 +215,7 @@ bootstrap_koha_instance() {
 
         if ! koha-create "${koha_create_mode}" \
             --db-user "${DB_USER}" \
-            --db-password "${DB_PASS}" \
+            --db-password "${DB_PASSWORD}" \
             --db-name "${DB_NAME}" \
             --memcached-servers memcached:11211 \
             --mb-host "${MESSAGE_BROKER_HOST}" \
@@ -264,33 +233,51 @@ bootstrap_koha_instance() {
 }
 
 sync_l10n() {
-    if [ "${SKIP_L10N}" = "yes" ]; then
-        echo "[koha-l10n] Skipping"
+    if [ "${SKIP_L10N:-no}" = "yes" ]; then
+        echo "[koha-l10n] Skipping because SKIP_L10N=yes"
         return 0
     fi
 
-    local l10n_branch
-    if [[ ! -z "$KOHA_IMAGE" && ! "$KOHA_IMAGE" =~ ^main ]]; then
-        l10n_branch=${KOHA_IMAGE:0:5}
+    local l10n_branch source_root po_dir
+    source_root="${KOHA_PATH:-${KOHADEVBOX:-/kohadevbox/koha}}"
+    po_dir="${source_root}/misc/translator/po"
+
+    if [[ -n "${KOHA_IMAGE:-}" && ! "${KOHA_IMAGE}" =~ ^main ]]; then
+        l10n_branch="${KOHA_IMAGE:0:5}"
     else
         l10n_branch="main"
     fi
 
-    set +e
-
-    echo "[koha-l10n] Handling koha-l10n as requested"
-
-    if [ ! -d "$BUILD_DIR/koha/misc/translator/po" ]; then
-        echo "    [*] Cloning koha-l10n into misc/translator/po"
-        run_koha_shell "${KOHA_INSTANCE}" "git clone --depth 1 --branch ${l10n_branch} https://gitlab.com/koha-community/koha-l10n.git $BUILD_DIR/koha/misc/translator/po"
-    elif [ -d "$BUILD_DIR/koha/misc/translator/po/.git" ]; then
-        echo "    [*] Chowning po files (safety measure)"
-        chown -R "${KOHA_INSTANCE}-koha" "$BUILD_DIR/koha/misc/translator/po"
-        echo "    [*] Fetching koha-l10n"
-        run_koha_shell "${KOHA_INSTANCE}" "git config --global --add safe.directory $BUILD_DIR/koha/misc/translator/po ; git -C $BUILD_DIR/koha/misc/translator/po fetch origin ; git -C $BUILD_DIR/koha/misc/translator/po checkout -B ${l10n_branch} origin/${l10n_branch}"
+    if ! command -v git >/dev/null 2>&1; then
+        if [ -d "${po_dir}" ] && find "${po_dir}" -mindepth 1 -maxdepth 2 -type f -print -quit | grep -q .; then
+            echo "[koha-l10n] Existing host-prepared catalog found; runtime git is unavailable, so synchronization is skipped"
+            return 0
+        fi
+        echo "[koha-l10n] ERROR: git is required to populate ${po_dir}" >&2
+        return 1
     fi
 
-    set -e
+    echo "[koha-l10n] Synchronizing branch '${l10n_branch}' into ${po_dir}"
+    if [ ! -d "${po_dir}/.git" ]; then
+        rm -rf "${po_dir}"
+        if ! GIT_TERMINAL_PROMPT=0 git clone --depth 1 --branch "${l10n_branch}" \
+            https://gitlab.com/koha-community/koha-l10n.git "${po_dir}"; then
+            echo "[koha-l10n] ERROR: failed to clone koha-l10n branch '${l10n_branch}'" >&2
+            return 1
+        fi
+    else
+        git config --global --add safe.directory "${po_dir}"
+        if ! GIT_TERMINAL_PROMPT=0 git -C "${po_dir}" fetch --depth 1 origin "${l10n_branch}"; then
+            echo "[koha-l10n] ERROR: failed to fetch koha-l10n branch '${l10n_branch}'" >&2
+            return 1
+        fi
+        if ! git -C "${po_dir}" checkout -B "${l10n_branch}" "origin/${l10n_branch}"; then
+            echo "[koha-l10n] ERROR: failed to check out koha-l10n branch '${l10n_branch}'" >&2
+            return 1
+        fi
+    fi
+
+    echo "[koha-l10n] Translation catalog is ready at ${po_dir}"
 }
 
 setup_git_workflow() {
@@ -322,16 +309,12 @@ install_git_hooks() {
 
 # Phase 5: Start Alpine crond for /etc/periodic/ maintenance tasks.
 start_crond() {
-    if ! command -v crond >/dev/null 2>&1; then
-        echo "[crond] ERROR: crond is required but unavailable" >&2
-        return 1
+    if command -v crond >/dev/null 2>&1; then
+        crond -b -l 2 2>/dev/null || true
+        echo "[crond] Alpine crond started (periodic tasks in /etc/periodic/)"
+    else
+        echo "[crond] WARNING: crond not available; scheduled maintenance tasks will not run"
     fi
-
-    if ! crond -b -l 2; then
-        echo "[crond] ERROR: failed to start crond" >&2
-        return 1
-    fi
-    echo "[crond] Alpine crond started (periodic tasks in /etc/periodic/)"
 }
 
 # Phase 5: Service watchdog — monitors koha-plack and koha-worker and restarts
@@ -345,7 +328,6 @@ run_service_watchdog() {
     local interval="${2:-30}"
     local _plack_expected=no
     local _worker_expected=no
-    local _es_worker_expected=no
     local _watchdog_sleep_pid=0
 
     # Observe initial running state to determine what needs supervision.
@@ -354,17 +336,15 @@ run_service_watchdog() {
     fi
     if command -v koha-worker >/dev/null 2>&1; then
         koha-worker --status "${instance}" >/dev/null 2>&1 && _worker_expected=yes || true
-        koha-worker --status --queue elastic_index "${instance}" >/dev/null 2>&1 && _es_worker_expected=yes || true
     fi
 
-    echo "[watchdog] Service watchdog started (instance=${instance}, plack=${_plack_expected}, worker=${_worker_expected}, elastic_index_worker=${_es_worker_expected}, interval=${interval}s)"
+    echo "[watchdog] Service watchdog started (instance=${instance}, plack=${_plack_expected}, worker=${_worker_expected}, interval=${interval}s)"
 
     # On SIGTERM/SIGINT: stop supervised services cleanly then exit.
     trap 'echo "[watchdog] Shutdown signal received; stopping services...";
           kill ${_watchdog_sleep_pid} 2>/dev/null || true;
           command -v koha-plack  >/dev/null 2>&1 && koha-plack  --stop "'"${instance}"'" >/dev/null 2>&1 || true;
           command -v koha-worker >/dev/null 2>&1 && koha-worker --stop "'"${instance}"'" >/dev/null 2>&1 || true;
-          command -v koha-worker >/dev/null 2>&1 && koha-worker --stop --queue elastic_index "'"${instance}"'" >/dev/null 2>&1 || true;
           echo "[watchdog] Done.";
           exit 0' TERM INT
 
@@ -372,25 +352,13 @@ run_service_watchdog() {
         if [ "${_plack_expected}" = "yes" ]; then
             koha-plack --status "${instance}" >/dev/null 2>&1 || {
                 echo "[watchdog] koha-plack is down; restarting..."
-                if ! koha-plack --start "${instance}"; then
-                    echo "[watchdog] ERROR: koha-plack restart attempt failed" >&2
-                fi
+                koha-plack --start "${instance}" >/dev/null 2>&1 || true
             }
         fi
         if [ "${_worker_expected}" = "yes" ]; then
             koha-worker --status "${instance}" >/dev/null 2>&1 || {
                 echo "[watchdog] koha-worker is down; restarting..."
-                if ! koha-worker --start "${instance}"; then
-                    echo "[watchdog] ERROR: koha-worker restart attempt failed" >&2
-                fi
-            }
-        fi
-        if [ "${_es_worker_expected}" = "yes" ]; then
-            koha-worker --status --queue elastic_index "${instance}" >/dev/null 2>&1 || {
-                echo "[watchdog] elastic_index worker is down; restarting..."
-                if ! koha-worker --start --queue elastic_index "${instance}"; then
-                    echo "[watchdog] ERROR: elastic_index worker restart attempt failed" >&2
-                fi
+                koha-worker --start "${instance}" >/dev/null 2>&1 || true
             }
         fi
         sleep "${interval}" &

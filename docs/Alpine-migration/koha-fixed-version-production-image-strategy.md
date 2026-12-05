@@ -1,13 +1,5 @@
 # Koha Alpine Fixed-Version Production Image Strategy
 
-> **Status:** This document began as a design proposal. Its image targets,
-> source pinning, production Compose override, and runtime reduction have since
-> been implemented for the recorded Koha release. The proposal is not evidence
-> of an end-to-end Ubuntu migration or production disaster-recovery acceptance.
-> Use the [current acceptance gates](./End-to-end-migration-acceptance.md) and
-> [release operations guide](./Phase-F-release-operations.md) for current
-> status and remaining proof.
-
 ## 1) Objective
 
 Define a dual-track container strategy for this project:
@@ -47,8 +39,7 @@ Single repository, single Dockerfile, two explicit targets.
 
 2. Target B: prod image
 - Bakes a pinned Koha release into image layers.
-- Does not mount the development checkout and omits the Git and Perl build toolchains from the final image.
-- Shares part of the current runtime package base with dev; removal of remaining unused runtime packages is a later image-reduction task.
+- Removes development-only runtime dependencies.
 - Uses production-safe defaults and reduced startup mutation.
 
 ```mermaid
@@ -65,27 +56,30 @@ flowchart LR
 
 ## 4) Multistage Dockerfile design
 
-`Dockerfile-Alpine` now contains named development and production stages:
+Transform Dockerfile-Alpine into multistage with named targets.
 
-1. `base` / `runtime-base`
-- Alpine runtime packages and shared Koha service wiring.
-- Phase E removes frontend, VCS, Perl build, and MariaDB development packages from the final runtime; later work should keep reductions evidence-driven and preserve runtime command availability.
+Suggested stages:
 
-2. `node-builder`
-- Builds the checked-out Koha assets for the development image.
+1. base-runtime
+- Alpine OS + core runtime packages + required Perl modules.
+- Common foundation for both dev and prod targets.
 
-3. `prod-source`
-- Fetches a required tag or commit from `KOHA_GIT_URL`, rejects branch refs, builds assets, and records the requested ref, source URL, and resolved commit.
-- Removes `.git`, `node_modules`, and build caches before the source is copied into the final image.
+2. koha-fetch
+- Clone Koha using build args (version tag/commit/branch).
+- Resolve exact ref and record metadata labels.
 
-4. `koha-deps` / `prod-deps`
-- Install Koha Perl dependencies with a shared installer.
-- `koha-deps` uses the development checkout; `prod-deps` uses the source from `prod-source`, so production code and Perl dependencies cannot drift across revisions.
+3. koha-build-assets
+- Run yarn/npm asset build once during image build.
+- Produce static assets as immutable artifacts.
 
-5. `koha-base` / `dev-runtime` and `prod-runtime`
-- `koha-base` stages dev source/assets; `prod-runtime` stages the fetched release, its Perl library, and manifest-selected runtime assets.
-- Both apply Alpine command overrides after upstream asset staging.
-- Production Compose replaces the dev volume list so the source checkout is not mounted at runtime.
+4. dev-tools
+- Add misc4dev, gitify (if still needed during transition), qa-test-tools, debug conveniences.
+- Keep run.sh dev behavior and source mount compatibility.
+
+5. prod-runtime
+- Copy only required runtime artifacts from prior stages.
+- Exclude development helpers and unnecessary build tools.
+- Keep only what is required to start and run the fixed Koha instance.
 
 ## 5) Fixed version pinning model
 
@@ -94,7 +88,7 @@ Production image must be tied to an immutable source identifier.
 Recommended build args:
 
 - KOHA_VERSION (human-readable release marker, for example 26.11.00)
-- KOHA_GIT_REF (required tag or commit SHA; floating branch names are rejected)
+- KOHA_GIT_REF (tag or commit SHA)
 - KOHA_GIT_URL (optional override, default upstream)
 
 Recommended OCI labels:
@@ -103,8 +97,6 @@ Recommended OCI labels:
 - org.opencontainers.image.revision
 - org.opencontainers.image.source
 - org.opencontainers.image.created
-
-The production image also stores the resolved source commit in `/usr/share/koha/source-revision`, with the requested ref and source URL in adjacent metadata files. Its OCI revision label currently records the supplied source ref; consumers needing the exact commit should use the resolved-revision file.
 
 Policy:
 
@@ -214,14 +206,7 @@ Phase 4: Validate and benchmark
 Phase 5: Promote production track
 - document release process for each Koha version.
 
-## 11) Original image-level acceptance criteria
-
-These are historical criteria for a production image, not end-to-end migration
-acceptance. The pinned-image/build/no-source-mount/health criteria have evidence
-for the recorded release. The original claim that rollback is "straightforward"
-is not accepted: Koha database schema upgrades and project-scoped volumes make
-rollback dependent on a rehearsed database restore and matching external assets.
-See the [end-to-end acceptance matrix](./End-to-end-migration-acceptance.md).
+## 11) Acceptance criteria
 
 A production version build is considered complete when:
 
@@ -233,11 +218,7 @@ A production version build is considered complete when:
 6. Health checks pass and service endpoints are reachable.
 7. Rollback to prior image tag is straightforward.
 
-## 12) Original implementation suggestions (superseded)
-
-The following implementation checklist is retained as historical design
-context; the implementation has since advanced. Use current Dockerfiles,
-Compose files, `stack-alpine.sh`, and the Phase F guide instead.
+## 12) Suggested implementation details for this repository
 
 1. Dockerfile
 - Keep Dockerfile-Alpine as source of truth, refactor into named targets:
@@ -274,11 +255,7 @@ COMPOSE_PROJECT_NAME=koha-prod-26-11-00 \
 KOHA_ALPINE_IMAGE_TAG=kosson/koha-alpine-prod:26.11.00 \
 docker compose -f docker-compose-alpinekoha.yml -f docker-compose.prod.yml up -d
 
-## 13) Original open decisions (historical)
-
-These questions were recorded before the current Alpine runtime was implemented;
-they are not current implementation blockers. End-to-end acceptance gaps are
-tracked in the current acceptance matrix.
+## 13) Open decisions
 
 Before implementation, decide explicitly:
 
@@ -287,7 +264,7 @@ Before implementation, decide explicitly:
 3. Whether gitify dependency is fully removed before first prod release.
 4. Whether database initialization is done in-app container or in a one-shot job.
 
-## 14) Original recommended first iteration (historical)
+## 14) Recommended first iteration (practical)
 
 For fastest success with low risk:
 

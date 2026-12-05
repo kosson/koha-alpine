@@ -22,8 +22,10 @@ unless ( -f $install_manifest ) {
 
 say "[build-alpine-package] Staging Koha assets from $koha_dir into Alpine system directories...";
 
-# The Debian install manifest treats these htdocs destinations as directories.
-make_path('/usr/share/koha/intranet/htdocs', '/usr/share/koha/opac/htdocs');
+# These manifest destinations must exist before unavailable.html is copied;
+# otherwise the file can be installed at the path where a directory is expected.
+make_path('/usr/share/koha/intranet/htdocs') unless -d '/usr/share/koha/intranet/htdocs';
+make_path('/usr/share/koha/opac/htdocs') unless -d '/usr/share/koha/opac/htdocs';
 
 # 1. Parse debian/koha-common.install manifest
 open my $fh, '<', $install_manifest or die "Cannot open $install_manifest: $!\n";
@@ -65,7 +67,8 @@ close $fh;
 
 # 2. Stage core Koha application structure if building from source checkout
 if ( -d "$koha_dir/koha-tmpl" ) {
-    make_path('/usr/share/koha/intranet/htdocs', '/usr/share/koha/opac/htdocs');
+    make_path('/usr/share/koha/intranet/htdocs') unless -d '/usr/share/koha/intranet/htdocs';
+    make_path('/usr/share/koha/opac/htdocs') unless -d '/usr/share/koha/opac/htdocs';
     system("cp -a $koha_dir/koha-tmpl/intranet-tmpl/* /usr/share/koha/intranet/htdocs/ 2>/dev/null");
     system("cp -a $koha_dir/koha-tmpl/opac-tmpl/* /usr/share/koha/opac/htdocs/ 2>/dev/null");
 }
@@ -74,14 +77,6 @@ if ( -d "$koha_dir/C4" && -d "$koha_dir/Koha" ) {
     make_path('/usr/share/koha/lib');
     system("cp -a $koha_dir/C4 /usr/share/koha/lib/");
     system("cp -a $koha_dir/Koha /usr/share/koha/lib/");
-}
-
-if ( -d "$koha_dir/misc/search_tools" ) {
-    make_path('/usr/share/koha/bin/search_tools');
-    my $copy_status = system(
-        'cp', '-a', "$koha_dir/misc/search_tools/.", '/usr/share/koha/bin/search_tools/'
-    );
-    die "Cannot stage Koha search tools (cp status $copy_status)\n" if $copy_status != 0;
 }
 
 if ( -d "$koha_dir/etc/zebradb" ) {
@@ -123,38 +118,6 @@ while ( my ( $deb_file, $target ) = each %system_files ) {
     if ( -f $src ) {
         system("cp -a '$src' '$target'");
     }
-}
-
-# koha-shell starts commands with PERL5LIB from koha-common.default. Alpine
-# installs Koha's dependencies in a local::lib and keeps its source in /kohadevbox.
-my $koha_defaults = '/etc/default/koha-common';
-if ( -f $koha_defaults ) {
-    open my $defaults_in, '<', $koha_defaults
-        or die "Cannot open $koha_defaults: $!\n";
-    local $/;
-    my $defaults_content = <$defaults_in>;
-    close $defaults_in or die "Cannot close $koha_defaults: $!\n";
-
-    my ($perl5lib) = $defaults_content =~ /^PERL5LIB=(.*)$/m;
-    die "PERL5LIB is missing from $koha_defaults\n" unless defined $perl5lib;
-    $perl5lib =~ s/^\s*["']//;
-    $perl5lib =~ s/["']\s*$//;
-    my @alpine_perl5lib = (
-        '/opt/koha-perl/lib/perl5',
-        '/kohadevbox/koha/lib',
-        '/kohadevbox/koha',
-    );
-    my %seen = map { $_ => 1 } @alpine_perl5lib;
-    my @remaining_perl5lib = grep { length && !$seen{$_}++ } split /:/, $perl5lib;
-    my @perl5lib = ( @alpine_perl5lib, @remaining_perl5lib );
-    my $perl5lib_joined = join ':', @perl5lib;
-    $defaults_content =~ s/^PERL5LIB=.*$/PERL5LIB="$perl5lib_joined"/m;
-
-    open my $defaults_out, '>', $koha_defaults
-        or die "Cannot write $koha_defaults: $!\n";
-    print {$defaults_out} $defaults_content
-        or die "Cannot write $koha_defaults: $!\n";
-    close $defaults_out or die "Cannot close $koha_defaults: $!\n";
 }
 
 # Copy Apache templates

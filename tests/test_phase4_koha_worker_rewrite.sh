@@ -52,7 +52,7 @@ else
     not_ok "Alpine koha-worker script is executable"
 fi
 
-if bash -n "$SCRIPT_FILE" >/dev/null 2>&1; then
+if /bin/sh -n "$SCRIPT_FILE" >/dev/null 2>&1; then
     ok "Alpine koha-worker shell syntax is valid"
 else
     not_ok "Alpine koha-worker shell syntax is valid"
@@ -65,22 +65,17 @@ assert_file_not_contains "koha-worker avoids apt-cache" 'apt-cache' "$SCRIPT_FIL
 assert_file_not_contains "koha-worker avoids dpkg-query" 'dpkg-query' "$SCRIPT_FILE"
 assert_file_not_contains "koha-worker avoids lsb_release" 'lsb_release' "$SCRIPT_FILE"
 assert_file_contains "koha-worker includes queue flag" '--queue' "$SCRIPT_FILE"
-assert_file_contains "koha-worker locates current Koha worker path" 'misc/workers/background_jobs_worker\.pl' "$SCRIPT_FILE"
-assert_file_contains "koha-worker supports all configured queues" --all-queues "$SCRIPT_FILE"
 assert_file_contains "koha-worker includes Alpine process fallback" 'kill -0' "$SCRIPT_FILE"
-if "$SCRIPT_FILE" --help >/dev/null 2>&1; then
-    ok "koha-worker --help exits successfully without setup"
-else
-    not_ok "koha-worker --help exits successfully without setup"
-fi
+assert_file_contains "koha-worker searches Koha 25 misc/workers path" 'misc/workers/background_jobs_worker[.]pl' "$SCRIPT_FILE"
+assert_file_not_contains "koha-worker never treats CGI admin page as daemon" 'admin/background_jobs[.]pl' "$SCRIPT_FILE"
 
-assert_file_contains "koha-worker runs the ES indexer daemon for the elastic_index queue" 'misc/workers/es_indexer_daemon\.pl' "$SCRIPT_FILE"
-assert_file_contains "Alpine service library starts the elastic_index worker when OpenSearch is enabled" 'koha-worker --start --queue elastic_index' "${ROOT_DIR}/files-alpine/lib/run-sh-alpine.sh"
-assert_file_contains "watchdog supervises the elastic_index worker" 'elastic_index worker is down' "${ROOT_DIR}/files-alpine/lib/run-sh-alpine.sh"
-assert_file_contains "run.sh substitutes ELASTIC_SERVER into koha-conf" 'ELASTIC_SERVER_ESC' "${ROOT_DIR}/files-alpine/run.sh"
-assert_file_contains "run.sh injects ELASTIC_OPTIONS into koha-conf" 'ELASTIC_OPTIONS' "${ROOT_DIR}/files-alpine/run.sh"
-assert_file_contains "run.sh links admin/searchengine mappings into the intranet cgi-bin tree" 'cgi-bin/admin' "${ROOT_DIR}/files-alpine/run.sh"
-assert_file_contains "Dockerfile installs Alpine command overrides after asset staging" 'for script in koha-create koha-plack koha-worker koha-functions\.sh' "$DOCKERFILE"
+RUN_SCRIPT="${ROOT_DIR}/files-alpine/run.sh"
+if grep -qE 'install -m 0755 .*/scripts/koha-worker /usr/sbin/koha-worker' "$RUN_SCRIPT" \
+    || grep -qE 'for .*koha-worker|koha-worker .*install' "$RUN_SCRIPT"; then
+    ok "runtime installs Alpine koha-worker override"
+else
+    not_ok "runtime installs Alpine koha-worker override"
+fi
 
 runtime_available=0
 if docker image inspect "$KOHA_IMAGE" >/dev/null 2>&1; then

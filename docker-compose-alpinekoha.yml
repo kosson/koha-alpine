@@ -1,30 +1,20 @@
-x-default-logging: &default-logging
-  driver: json-file
-  options:
-    max-size: "10m"
-    max-file: "3"
-
 services:
   db:
     image: ${DB_IMAGE:-mariadb:10.11}
     command:
       - "--sql-mode=${DB_SQL_MODE:-STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION}"
       - "--ssl=ON"
-      - "--require-secure-transport=${KOHA_DB_REQUIRE_TLS:-ON}"
     environment:
-      MYSQL_ROOT_PASSWORD: ${KOHA_DB_ROOT_PASSWORD:?KOHA_DB_ROOT_PASSWORD must be set}
+      MYSQL_ROOT_PASSWORD: ${KOHA_DB_ROOT_PASSWORD:-password}
       MYSQL_DATABASE: koha_${KOHA_INSTANCE:-kohadev}
       MYSQL_USER: koha_${KOHA_INSTANCE:-kohadev}
-      MYSQL_PASSWORD: ${KOHA_DB_PASSWORD:?KOHA_DB_PASSWORD must be set}
+      MYSQL_PASSWORD: ${KOHA_DB_PASSWORD:-password}
     volumes:
       - koha-db-data:/var/lib/mysql
-      - ${KOHA_DB_TLS_DIR:-./files-alpine/mariadb-ssl}/ca-cert.pem:/etc/mysql/ssl/ca-cert.pem:ro
-      - ${KOHA_DB_TLS_DIR:-./files-alpine/mariadb-ssl}/server-cert.pem:/etc/mysql/ssl/server-cert.pem:ro
-      - ${KOHA_DB_TLS_DIR:-./files-alpine/mariadb-ssl}/server-key.pem:/etc/mysql/ssl/server-key.pem:ro
+      - ./files-alpine/mariadb-ssl:/etc/mysql/ssl:ro
       - ./files-alpine/mariadb-ssl/mariadb-ssl.cnf:/etc/mysql/conf.d/zz-koha-ssl.cnf:ro
     networks:
       - kohanet
-    logging: *default-logging
     healthcheck:
       test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       interval: 10s
@@ -33,16 +23,13 @@ services:
 
   memcached:
     image: memcached:1.6-alpine
+    container_name: koha-memcached
     networks:
       - kohanet
 
   rabbitmq:
     image: ${RABBITMQ_IMAGE:-rabbitmq:3-management}
     restart: always
-    # RabbitMQ keys its data directory by node name (rabbit@<hostname>). Without a
-    # fixed hostname every container recreation starts an empty broker and orphans
-    # the previous state in the volume.
-    hostname: rabbitmq
     command:
         - sh
         - -lc
@@ -51,54 +38,30 @@ services:
           exec rabbitmq-server
     environment:
         RABBITMQ_DEFAULT_USER: ${KOHA_RABBITMQ_USER:-koha}
-        RABBITMQ_DEFAULT_PASS: ${KOHA_RABBITMQ_PASS:?KOHA_RABBITMQ_PASS must be set}
+        RABBITMQ_DEFAULT_PASS: ${KOHA_RABBITMQ_PASS:-password}
         RABBITMQ_DEFAULT_VHOST: ${KOHA_RABBITMQ_VHOST:-koha_${KOHA_INSTANCE:-kohadev}}
     volumes:
         - koha-rabbitmq-data:/var/lib/rabbitmq
     networks:
         - kohanet
-    logging: *default-logging
 
   koha:
     build:
       context: .
       dockerfile: Dockerfile-Alpine
       target: dev-runtime
-    image: ${KOHA_ALPINE_IMAGE_TAG:-kosson/koha-alpine:26.11}
-    stop_grace_period: 60s
-    logging: *default-logging
-    healthcheck:
-      test:
-        - CMD-SHELL
-        - >-
-          /usr/sbin/koha-plack --status "$${KOHASITE:-kohadev}" >/dev/null 2>&1
-          && test -S "/var/run/koha/$${KOHASITE:-kohadev}/plack.sock"
-          && curl --fail --silent --show-error --max-time 5 http://127.0.0.1:8080/ >/dev/null
-          && curl --fail --silent --show-error --max-time 5 http://127.0.0.1:8081/ >/dev/null
-      interval: 30s
-      timeout: 15s
-      retries: 3
-      start_period: 10m
+    image: ${KOHA_ALPINE_IMAGE_TAG:-kosson/koha-alpine-dev:25-11-06-1}
+    container_name: koha-alpine
     depends_on:
       - db
       - memcached
       - rabbitmq
-    cap_drop:
-      - ALL
     cap_add:
-      - CHOWN
-      - DAC_OVERRIDE
-      - FOWNER
-      - KILL
-      - NET_BIND_SERVICE
-      - SETGID
-      - SETUID
+      - ALL
     volumes:
       - ${SYNC_REPO}:/kohadevbox/koha
       - ${OPENSEARCH_CA_CERT:-/dev/null}:/kohadevbox/opensearch-root-ca.pem:ro
-      - ${KOHA_DB_TLS_DIR:-./files-alpine/mariadb-ssl}/ca-cert.pem:/etc/mysql/ssl/ca-cert.pem:ro
-      - ${KOHA_DB_TLS_DIR:-./files-alpine/mariadb-ssl}/client-cert.pem:/etc/mysql/ssl/client-cert.pem:ro
-      - ${KOHA_DB_TLS_DIR:-./files-alpine/mariadb-ssl}/client-key.pem:/etc/mysql/ssl/client-key.pem:ro
+      - ./files-alpine/mariadb-ssl:/etc/mysql/ssl:ro
       - ./files-alpine/run.sh:/usr/local/bin/run.sh:ro
       - ./files-alpine/lib:/build/files-alpine/lib:ro
       - ./files-alpine/scripts:/build/files-alpine/scripts:ro
@@ -107,7 +70,7 @@ services:
       - /cover_db
       - /tmp
     env_file:
-      - ${KOHA_CONTAINER_ENV_FILE:-${KOHA_ENV_FILE:-env/.env}}
+      - env/.env
     environment:
         COVERAGE: ${COVERAGE:-}
         CPAN: ${CPAN:-no}
@@ -133,7 +96,7 @@ services:
         USE_EXISTING_DB: ${USE_EXISTING_DB:-}
         ALPINE_BOOTSTRAP_PROFILE: ${ALPINE_BOOTSTRAP_PROFILE:-resume}
         RUN_DB_POPULATION_ON_EXISTING_DB: ${RUN_DB_POPULATION_ON_EXISTING_DB:-}
-        KOHA_DB_ROOT_PASSWORD: ${KOHA_DB_ROOT_PASSWORD:?KOHA_DB_ROOT_PASSWORD must be set}
+        KOHA_DB_ROOT_PASSWORD: ${KOHA_DB_ROOT_PASSWORD:-password}
         KOHA_DB_USE_TLS: ${KOHA_DB_USE_TLS:-yes}
         KOHA_DB_TLS_CA_CERTIFICATE: ${KOHA_DB_TLS_CA_CERTIFICATE:-/etc/mysql/ssl/ca-cert.pem}
         KOHA_DB_TLS_CLIENT_CERTIFICATE: ${KOHA_DB_TLS_CLIENT_CERTIFICATE:-}
@@ -141,7 +104,7 @@ services:
         MESSAGE_BROKER_HOST: ${MESSAGE_BROKER_HOST:-rabbitmq}
         MESSAGE_BROKER_PORT: ${MESSAGE_BROKER_PORT:-61613}
         MESSAGE_BROKER_USER: ${KOHA_RABBITMQ_USER:-koha}
-        MESSAGE_BROKER_PASS: ${KOHA_RABBITMQ_PASS:?KOHA_RABBITMQ_PASS must be set}
+        MESSAGE_BROKER_PASS: ${KOHA_RABBITMQ_PASS:-password}
         MESSAGE_BROKER_VHOST: ${KOHA_RABBITMQ_VHOST:-koha_${KOHA_INSTANCE:-kohadev}}
         KOHA_PUBLIC_PORT: ${KOHA_PUBLIC_PORT:-80}
     ulimits:

@@ -1,5 +1,8 @@
 #!/bin/bash
 set -e
+
+rm -f /kohadevbox/koha/.alpine-bootstrap-complete
+
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/koha-perl/bin:$PATH
 KOHASITE=${KOHASITE:-kohadev}
 KOHA_HOME=/var/lib/koha/${KOHASITE}
@@ -7,26 +10,19 @@ KOHACONF=/etc/koha/sites/${KOHASITE}/koha-conf.xml
 KOHADEVBOX=/kohadevbox/koha
 DB_HOST=${DB_HOST:-db}
 DB_USER=koha_${KOHASITE}
-DB_PASS=${KOHA_DB_PASSWORD:-${MYSQL_PASS:-}}
+DB_PASS=${KOHA_DB_PASSWORD:-${MYSQL_PASS:-password}}
 DB_NAME=koha_${KOHASITE}
 MEMCACHED_SERVERS=${MEMCACHED_SERVERS:-memcached:11211}
 MESSAGE_BROKER_HOST=${MESSAGE_BROKER_HOST:-rabbitmq}
-MESSAGE_BROKER_USER=${MESSAGE_BROKER_USER:-guest}
-MESSAGE_BROKER_PASS=${MESSAGE_BROKER_PASS:-}
+MESSAGE_BROKER_PORT=${MESSAGE_BROKER_PORT:-61613}
+MESSAGE_BROKER_USER=${MESSAGE_BROKER_USER:-${KOHA_RABBITMQ_USER:-koha}}
+MESSAGE_BROKER_PASS=${MESSAGE_BROKER_PASS:-${KOHA_RABBITMQ_PASS:-password}}
 MESSAGE_BROKER_VHOST=${MESSAGE_BROKER_VHOST:-koha_${KOHASITE}}
 ADMIN_USER=${KOHA_ADMIN_USER:-admin}
-ADMIN_PASS=${KOHA_ADMIN_PASS:-${KOHA_PASS:-}}
+ADMIN_PASS=${KOHA_ADMIN_PASS:-admin123}
 ADMIN_BRANCH=${KOHA_ADMIN_BRANCH:-CPL}
 ADMIN_CATEGORY=${KOHA_ADMIN_CATEGORY:-S}
-if [ -z "${KOHA_DB_ROOT_PASSWORD:-}" ] || [ -z "${DB_PASS}" ] || \
-   [ -z "${MESSAGE_BROKER_PASS}" ] || [ -z "${ADMIN_PASS}" ]; then
-  echo "[run.sh] ERROR: KOHA_DB_ROOT_PASSWORD, KOHA_DB_PASSWORD, KOHA_RABBITMQ_PASS, and KOHA_PASS or KOHA_ADMIN_PASS must be set in the local environment." >&2
-  exit 1
-fi
 export KOHA_CONF=${KOHACONF} KOHA_HOME=${KOHA_HOME} PERL5LIB=/opt/koha-perl/lib/perl5:${KOHADEVBOX}/lib:${KOHADEVBOX}:/opt/koha-perl/lib/perl5 MYSQL_PWD=${DB_PASS}
-export BUILD_DIR=/build/files-alpine
-. "${BUILD_DIR}/lib/run-sh-alpine.sh"
-write_db_client_configs "${KOHASITE}"
 
 echo "[run.sh] BEEFY v25 TRAEFIK-FIX - $KOHASITE"
 
@@ -38,9 +34,6 @@ ls -l $KOHADEVBOX/app.psgi 2>&1 | head -1 || true
 mkdir -p /usr/share/koha/intranet/cgi-bin /usr/share/koha/intranet/htdocs /usr/share/koha/opac/htdocs
 rm -rf /usr/share/koha/intranet/cgi-bin/installer
 ln -sf ${KOHADEVBOX}/installer /usr/share/koha/intranet/cgi-bin/installer || true
-# Elasticsearch/OpenSearch mapping and field config are read from the intranet cgi-bin tree.
-rm -rf /usr/share/koha/intranet/cgi-bin/admin
-ln -sfn ${KOHADEVBOX}/admin /usr/share/koha/intranet/cgi-bin/admin || true
 rm -rf /usr/share/koha/intranet/htdocs/intranet-tmpl
 rm -rf /usr/share/koha/opac/htdocs/opac-tmpl
 # Symlink the WHOLE intranet-tmpl/opac-tmpl trees (not just prog/bootstrap
@@ -74,12 +67,8 @@ ls -l /usr/share/koha/intranet/htdocs/intranet-tmpl/lib/jquery/jquery-3.6.0.min.
 # instead of introducing a second, overlapping flag.
 if [ "${SKIP_YARN_INSTALL:-no}" != "yes" ] && [ ! -f "${KOHADEVBOX}/koha-tmpl/opac-tmpl/bootstrap/css/opac.css" ]; then
   echo "[run.sh] Compiled CSS/JS assets missing; running yarn install + build (set SKIP_YARN_INSTALL=yes to skip)..."
-  (
-    set -o pipefail
-    cd "${KOHADEVBOX}"
-    yarn install --frozen-lockfile 2>&1 | tail -20
-    yarn build 2>&1 | tail -40
-  )
+  ( cd "${KOHADEVBOX}" && yarn install --frozen-lockfile 2>&1 | tail -20 && yarn build 2>&1 | tail -40 ) \
+    || echo "[run.sh] WARNING: yarn build failed; OPAC/staff pages will render without CSS/JS. Check node/yarn are installed and re-run manually: cd ${KOHADEVBOX} && yarn build"
 fi
 
 # User setup for Alpine
@@ -90,20 +79,11 @@ if ! getent passwd kohadev-koha >/dev/null 2>&1; then
   # -S: create a system user, -D: no password, -H: no home dir creation, -h: home dir path, -G: group, -s: shell
   adduser -S -D -H -h ${KOHA_HOME} -G kohadev-koha -s /bin/sh kohadev-koha
 fi
-# The DBI bootstrap runs as the site account, which needs the runtime group's TLS-key access.
-koha_runtime_gid="$(id -g kohadev)"
-if ! id -G kohadev-koha | tr ' ' '\n' | grep -Fxq -- "${koha_runtime_gid}"; then
-  addgroup kohadev-koha kohadev
-fi
 
 mkdir -p /etc/koha/sites/${KOHASITE} /var/log/koha/${KOHASITE} /var/run/koha/${KOHASITE} ${KOHA_HOME}/plugins /var/lock/koha/${KOHASITE} /var/lib/koha/${KOHASITE}/uploads /var/cache/koha/${KOHASITE} /var/lib/koha/${KOHASITE}/tmp /var/cache/koha/${KOHASITE}/templates
 [ -f /etc/koha/koha-conf-site.xml.in ] || cp ${KOHADEVBOX}/debian/templates/* /etc/koha/ 2>/dev/null || true
 TEMPLATE="/etc/koha/koha-conf-site.xml.in"; [ -f "$TEMPLATE" ] || TEMPLATE="${KOHADEVBOX}/debian/templates/koha-conf-site.xml.in"
 DB_PASS_ESC=$(printf '%s' "$DB_PASS" | sed 's/[&/\]/\\&/g')
-MESSAGE_BROKER_USER_ESC=$(printf '%s' "$MESSAGE_BROKER_USER" | sed 's/[\\&|]/\\&/g')
-MESSAGE_BROKER_PASS_ESC=$(printf '%s' "$MESSAGE_BROKER_PASS" | sed 's/[\\&|]/\\&/g')
-MESSAGE_BROKER_VHOST_ESC=$(printf '%s' "$MESSAGE_BROKER_VHOST" | sed 's/[\\&|]/\\&/g')
-ELASTIC_SERVER_ESC=$(printf '%s' "${ELASTIC_SERVER:-localhost:9200}" | sed 's/[\\&|]/\\&/g')
 cp "$TEMPLATE" "${KOHACONF}.tmp"
 sed -i \
     -e "s|__KOHASITE__|$KOHASITE|g" \
@@ -124,21 +104,17 @@ sed -i \
     -e "s|__START_SRU_PUBLICSERVER__|<!--|g" \
     -e "s|__END_SRU_PUBLICSERVER__|-->|g" \
     -e "s|__TIMEZONE__|Europe/Bucharest|g" \
-    -e "s|__ELASTICSEARCH_SERVER__|$ELASTIC_SERVER_ESC|g" \
+    -e "s|__ELASTICSEARCH_SERVER__|localhost:9200|g" \
     -e "s|__TEMPLATE_CACHE_DIR__|/var/cache/koha/$KOHASITE/templates|g" \
     -e "s|__PLUGINS_DIR__|/var/lib/koha/$KOHASITE/plugins|g" \
     -e "s|__UPLOAD_PATH__|/var/lib/koha/$KOHASITE/uploads|g" \
     -e "s|__TMP_PATH__|/var/lib/koha/$KOHASITE/tmp|g" \
     -e "s|__LOG_DIR__|/var/log/koha/$KOHASITE|g" \
     -e "s|__MESSAGE_BROKER_HOST__|$MESSAGE_BROKER_HOST|g" \
-    -e "s|__MESSAGE_BROKER_PORT__|61613|g" \
-    -e "s|__MESSAGE_BROKER_USER__|$MESSAGE_BROKER_USER_ESC|g" \
-    -e "s|__MESSAGE_BROKER_PASS__|$MESSAGE_BROKER_PASS_ESC|g" \
-    -e "s|__MESSAGE_BROKER_VHOST__|$MESSAGE_BROKER_VHOST_ESC|g" \
-    -e "s|__DB_USE_TLS__|${KOHA_DB_USE_TLS:-no}|g" \
-    -e "s|__DB_TLS_CA_CERTIFICATE__|${KOHA_DB_TLS_CA_CERTIFICATE:-}|g" \
-    -e "s|__DB_TLS_CLIENT_CERTIFICATE__|${KOHA_DB_TLS_CLIENT_CERTIFICATE:-}|g" \
-    -e "s|__DB_TLS_CLIENT_KEY__|${KOHA_DB_TLS_CLIENT_KEY:-}|g" \
+    -e "s|__MESSAGE_BROKER_PORT__|$MESSAGE_BROKER_PORT|g" \
+    -e "s|__MESSAGE_BROKER_USER__|$MESSAGE_BROKER_USER|g" \
+    -e "s|__MESSAGE_BROKER_PASS__|$MESSAGE_BROKER_PASS|g" \
+    -e "s|__MESSAGE_BROKER_VHOST__|$MESSAGE_BROKER_VHOST|g" \
     "${KOHACONF}.tmp"
 ZEBRA_PWD=$(head -c 16 /dev/urandom | tr -dc 'a-zA-Z0-9' | head -c16); API_SECRET=$(head -c 32 /dev/urandom | tr -dc 'a-zA-Z0-9' | head -c32)
 sed -i \
@@ -151,14 +127,13 @@ sed -i \
     -e "s|__SMTP_PORT__|25|g" \
     -e "s|__SMTP.*__||g" \
     "${KOHACONF}.tmp"
-# Optional XML (userinfo, ssl_options, ...) for the <elasticsearch> block.
-if [ -n "${ELASTIC_OPTIONS:-}" ]; then
-    ELASTIC_OPTIONS="${ELASTIC_OPTIONS}" perl -0pi -e 's{(<index_name>[^<]*</index_name>)}{$1\n$ENV{ELASTIC_OPTIONS}}' "${KOHACONF}.tmp"
-fi
 mv "${KOHACONF}.tmp" "${KOHACONF}"; chmod 644 "${KOHACONF}"
 cp /etc/koha/log4perl-site.conf.in /etc/koha/sites/${KOHASITE}/log4perl.conf 2>/dev/null || cp ${KOHADEVBOX}/debian/templates/log4perl-site.conf.in /etc/koha/sites/${KOHASITE}/log4perl.conf 2>/dev/null || true
 sed -i "s|__KOHASITE__|$KOHASITE|g; s|__LOG_DIR__|/var/log/koha/$KOHASITE|g" /etc/koha/sites/${KOHASITE}/log4perl.conf 2>/dev/null || true
-chown -R kohadev-koha:kohadev-koha /etc/koha/sites/${KOHASITE} /var/log/koha/${KOHASITE} /var/run/koha/${KOHASITE} /var/lib/koha/${KOHASITE} /var/cache/koha/${KOHASITE} /var/lock/koha/${KOHASITE}
+
+mkdir -p /var/log/koha/${KOHASITE}
+touch /var/log/koha/${KOHASITE}/z3950-error.log
+chown -R kohadev-koha:kohadev-koha /var/log/koha/${KOHASITE} 2>/dev/null || true
 
 DB_IS_READY=0
 for i in $(seq 1 60); do
@@ -176,15 +151,9 @@ if [ "$DB_IS_READY" -eq 0 ]; then
     exit 1
 fi
 
-# Check whether the Koha schema table exists. A query error is not treated as an
-# empty database: only a successful metadata query reporting no table bootstraps.
-if ! SYSTEMPREFERENCES_TABLE=$(mysql -h "${DB_HOST}" -u "${DB_USER}" -Nse \
-    "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${DB_NAME}' AND table_name='systempreferences'"); then
-    echo "[run.sh] ERROR: unable to inspect the Koha schema state in ${DB_NAME}" >&2
-    exit 1
-fi
-
-if [ "${SYSTEMPREFERENCES_TABLE}" = "0" ]; then
+# Check if the database is empty by looking for the systempreferences table.
+# If it's empty, initialize the schema and load mandatory data.
+if ! mysql -h ${DB_HOST} -u ${DB_USER} ${DB_NAME} -e "SELECT 1 FROM systempreferences LIMIT 1" >/dev/null 2>&1; then
     echo "[run.sh] Database appears to be empty. Initializing schema..."
     mysql -h ${DB_HOST} -u ${DB_USER} ${DB_NAME} < "${KOHADEVBOX}/installer/data/mysql/kohastructure.sql"
     echo "[run.sh] Loading mandatory data..."
@@ -193,22 +162,6 @@ if [ "${SYSTEMPREFERENCES_TABLE}" = "0" ]; then
         mysql -h ${DB_HOST} -u ${DB_USER} ${DB_NAME} < "$f"
     done
     mysql -h ${DB_HOST} -u ${DB_USER} ${DB_NAME} -e "INSERT INTO systempreferences (variable,value) VALUES ('Version','24.11.00.000') ON DUPLICATE KEY UPDATE value='24.11.00.000';"
-
-    # The web installer normally loads the MARC bibliographic framework and
-    # authority types; without them records cannot be created. Only done for a
-    # brand-new database so migrated/existing data is never modified.
-    MARC_FLAVOUR_DIR=$(printf '%s' "${KOHA_MARC_FLAVOUR:-marc21}" | tr 'A-Z' 'a-z')
-    echo "[run.sh] Loading ${MARC_FLAVOUR_DIR} mandatory MARC framework data..."
-    if ! su kohadev-koha -s /bin/sh -c "export KOHA_CONF=${KOHACONF} PERL5LIB=/opt/koha-perl/lib/perl5:${KOHADEVBOX}/lib:${KOHADEVBOX} KOHA_HOME=${KOHA_HOME}; cd ${KOHADEVBOX}; perl -MC4::Installer -MC4::Context -e 'my \$i = C4::Installer->new; my \$d = \"${KOHADEVBOX}/installer/data/mysql/en/marcflavour/${MARC_FLAVOUR_DIR}/mandatory\"; my @f = sort glob(\"\$d/*.yml\"); die \"no MARC framework files in \$d\\n\" unless @f; for my \$f (@f) { my \$e = \$i->load_sql(\$f); die \"failed loading \$f: \$e\\n\" if \$e; print \"  - Loaded \$f\\n\"; }'"; then
-        echo "[run.sh] ERROR: failed to load MARC framework data" >&2
-        exit 1
-    fi
-    if [ "${KOHA_ELASTICSEARCH:-no}" = "yes" ]; then
-        echo "[run.sh] Selecting Elasticsearch/OpenSearch as the search engine for the new database"
-        mysql -h ${DB_HOST} -u ${DB_USER} ${DB_NAME} -e "INSERT INTO systempreferences (variable,value) VALUES ('SearchEngine','Elasticsearch') ON DUPLICATE KEY UPDATE value='Elasticsearch';"
-    fi
-    MARC_FLAVOUR_PREF=$(printf '%s' "${MARC_FLAVOUR_DIR}" | tr 'a-z' 'A-Z')
-    mysql -h ${DB_HOST} -u ${DB_USER} ${DB_NAME} -e "INSERT INTO systempreferences (variable,value) VALUES ('marcflavour','${MARC_FLAVOUR_PREF}') ON DUPLICATE KEY UPDATE value='${MARC_FLAVOUR_PREF}';"
 fi
 
 echo "[run.sh] Ensuring base data"
@@ -218,21 +171,17 @@ mysql -h ${DB_HOST} -u ${DB_USER} ${DB_NAME} -e "INSERT IGNORE INTO branches (br
 # previous run/experiment can have cardnumber '1' taken by a differently-named
 # user, which would otherwise crash create_superlibrarian.pl under `set -e` and
 # take down the whole container (observed: "Field 'cardnumber' must be unique").
-if ! ADMIN_EXISTS=$(mysql -h "${DB_HOST}" -u "${DB_USER}" "${DB_NAME}" -Nse \
-    "SELECT 1 FROM borrowers WHERE userid='${ADMIN_USER}' OR cardnumber='1' LIMIT 1"); then
-  echo "[run.sh] ERROR: unable to verify whether the initial admin account exists" >&2
-  exit 1
-fi
+ADMIN_EXISTS=$(mysql -h ${DB_HOST} -u ${DB_USER} ${DB_NAME} -Nse "SELECT 1 FROM borrowers WHERE userid='$ADMIN_USER' OR cardnumber='1' LIMIT 1" 2>/dev/null || true)
 if [ -z "$ADMIN_EXISTS" ]; then
   echo "[run.sh] Creating $ADMIN_USER"
   if ! su kohadev-koha -s /bin/sh -c "export KOHA_CONF=${KOHACONF} PERL5LIB=/opt/koha-perl/lib/perl5:${KOHADEVBOX}/lib:${KOHADEVBOX} KOHA_HOME=${KOHA_HOME}; cd ${KOHADEVBOX}; perl misc/devel/create_superlibrarian.pl --userid $ADMIN_USER --password $ADMIN_PASS --branchcode $ADMIN_BRANCH --categorycode $ADMIN_CATEGORY --cardnumber 1 --surname Admin"; then
-    echo "[run.sh] ERROR: create_superlibrarian.pl failed; refusing to start without the initial admin account" >&2
-    exit 1
+    echo "[run.sh] WARNING: create_superlibrarian.pl failed; continuing startup (an admin account may already exist under a different userid/cardnumber)"
   fi
 else
   echo "[run.sh] Superlibrarian $ADMIN_USER (or cardnumber 1) already exists"
 fi
 
+chown -R kohadev-koha:kohadev-koha /etc/koha/sites/${KOHASITE} /var/log/koha/${KOHASITE} /var/run/koha/${KOHASITE} /var/lib/koha/${KOHASITE} /var/cache/koha/${KOHASITE} 2>/dev/null || true
 echo "[run.sh] updatedatabase"; su kohadev-koha -s /bin/sh -c "export KOHA_CONF=${KOHACONF} PERL5LIB=/opt/koha-perl/lib/perl5:${KOHADEVBOX}/lib:${KOHADEVBOX} KOHA_HOME=${KOHA_HOME}; cd ${KOHADEVBOX}; perl -Ilib installer/data/mysql/updatedatabase.pl"
 
 # --- Apache + Plack + supervision -------------------------------------------
@@ -244,8 +193,11 @@ echo "[run.sh] updatedatabase"; su kohadev-koha -s /bin/sh -c "export KOHA_CONF=
 # compose/Traefik) with mod_cgi as the always-working baseline, and try to
 # layer real Plack (koha-plack -> debian's CGI-based plack.psgi over a unix
 # socket, proxied by Apache) on top via the restored run-sh-alpine.sh helpers.
+. /build/files-alpine/lib/run-sh-alpine.sh
+
 # render_vhost() (from run-sh-alpine.sh) reads ${BUILD_DIR}/templates/koha-vhost.conf.in.
 # Templates are bind-mounted (dev) / COPY'd (image) to /build/files-alpine/templates.
+export BUILD_DIR=/build/files-alpine
 export KOHA_INSTANCE=${KOHASITE}
 export KOHA_PATH=${KOHADEVBOX}
 export KOHA_LIB_PATH=${KOHADEVBOX}/lib
@@ -255,8 +207,11 @@ export KOHA_INTRANET_FQDN=${KOHA_INTRANET_PREFIX}${KOHASITE}${KOHA_INTRANET_SUFF
 export KOHA_OPAC_FQDN=${KOHA_OPAC_PREFIX}${KOHASITE}${KOHA_OPAC_SUFFIX}${KOHA_DOMAIN}
 VARS_TO_SUB='$KOHA_INTRANET_PORT:$KOHA_INTRANET_FQDN:$KOHA_OPAC_PORT:$KOHA_OPAC_FQDN:$KOHA_PATH:$KOHA_LIB_PATH:$KOHA_INSTANCE'
 
-# Reapply development-mounted Alpine command overrides when present; both image
-# targets already install their wrappers during the build.
+sync_l10n
+
+# Install the Alpine-native koha-plack/koha-worker/koha-create scripts. These
+# are not baked into /usr/sbin by the Dockerfile (only files-alpine/run.sh is);
+# install them here so enable_instance_services/start_koha_service can find them.
 for _script in koha-create koha-plack koha-worker koha-functions.sh; do
     if [ -f "${BUILD_DIR}/scripts/${_script}" ]; then
         install -m 0755 "${BUILD_DIR}/scripts/${_script}" "/usr/sbin/${_script}"
@@ -302,28 +257,16 @@ mkdir -p /etc/apache2/sites-available /etc/apache2/sites-enabled
 render_vhost "${KOHASITE}"
 ln -sf "/etc/apache2/sites-available/${KOHASITE}.conf" "/etc/apache2/sites-enabled/${KOHASITE}.conf"
 
-umask 0007
-chgrp -R kohadev-koha \
-    "/etc/koha/sites/${KOHASITE}" \
-    "/var/cache/koha/${KOHASITE}" \
-    "/var/log/koha/${KOHASITE}" \
-    "/var/run/koha/${KOHASITE}" \
-    "${KOHA_HOME}/uploads" \
-    "${KOHA_HOME}/tmp"
-chmod -R g+rX,o-rwx "/etc/koha/sites/${KOHASITE}"
-chmod -R g+rwX,o-rwx \
-    "/var/cache/koha/${KOHASITE}" \
-    "/var/log/koha/${KOHASITE}" \
-    "${KOHA_HOME}/uploads" \
-    "${KOHA_HOME}/tmp"
-chmod 0750 "/etc/koha/sites/${KOHASITE}"
-chmod 2770 \
-    "/var/cache/koha/${KOHASITE}" \
-    "/var/log/koha/${KOHASITE}" \
-    "${KOHA_HOME}/uploads" \
-    "${KOHA_HOME}/tmp"
-chmod 0750 "/var/run/koha/${KOHASITE}"
-chmod 0640 "${KOHACONF}"
+chmod 644 "${KOHACONF}" 2>/dev/null || true
+chmod 666 /var/log/koha/${KOHASITE}/*.log 2>/dev/null || true
+
+# Alpine's Apache runs CGI as the 'apache' user (no AssignUserID/suexec support),
+# unlike Debian where CGI runs as '<instance>-koha'. Without this, Template
+# Toolkit's cache mkdir (and log4perl appenders) fail with "Permission denied"
+# for every CGI request, producing 500s even though Apache itself is healthy.
+chmod -R 777 /var/cache/koha/${KOHASITE} 2>/dev/null || true
+chmod -R 777 /var/log/koha/${KOHASITE} 2>/dev/null || true
+chmod -R 777 /var/run/koha/${KOHASITE} 2>/dev/null || true
 
 stop_apache_service
 

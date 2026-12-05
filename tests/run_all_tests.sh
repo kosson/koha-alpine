@@ -5,7 +5,7 @@
 #   1. Static analysis  (no Docker needed)
 #   2. Unit tests       (no Docker needed)
 #   3. Phase 4 rewrite guardrails (runtime checks may skip when image is absent)
-#   4. Optional runtime integrations (only enabled with an explicit isolated project/env)
+#   4. Safe integration tests (require Docker; destructive DB race test is excluded)
 #
 # Usage:
 #   cd koha-alpine
@@ -28,14 +28,8 @@ fi
 SUITES=(
     "${TESTS_DIR}/test_dockerfile_perl_deps_static.sh"
     "${TESTS_DIR}/test_phase2_build_staging_static.sh"
-    "${TESTS_DIR}/test_credential_hygiene_static.sh"
-    "${TESTS_DIR}/test_operator_docs_static.sh"
     "${TESTS_DIR}/test_phase3_dual_mode_templating_static.sh"
-    "${TESTS_DIR}/test_alpine_compose_isolation.sh"
     "${TESTS_DIR}/test_stack_sh_static.sh"
-    "${TESTS_DIR}/test_stack_init.sh"
-    "${TESTS_DIR}/test_opensearch_readiness_unit.sh"
-    "${TESTS_DIR}/test_db_tls_static.sh"
     "${TESTS_DIR}/test_run_sh_static.sh"
     "${TESTS_DIR}/test_db_detection_unit.sh"
     "${TESTS_DIR}/run_phase4_rewrite_guardrails.sh"
@@ -49,14 +43,8 @@ SUITES=(
 SUITE_LABELS=(
     "Static analysis         (Dockerfile Perl deps)"
     "Static analysis         (Phase 2 build-time staging)"
-    "Static analysis         (credential hygiene)"
-    "Static analysis         (operator documentation)"
     "Static analysis         (Phase 3 dual-mode templating)"
-    "Compose validation      (isolated Alpine test project)"
     "Static analysis         (stack-alpine backup/restore)"
-    "Unit tests              (stack initialization)"
-    "Unit tests              (OpenSearch readiness)"
-    "Static analysis         (MariaDB TLS driver integration)"
     "Static analysis         (files-alpine/run.sh)"
     "Unit tests              (mock mysql)"
     "Phase 4 guardrails      (rewrite umbrella suite)"

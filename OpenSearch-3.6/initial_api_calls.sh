@@ -25,39 +25,76 @@ KEY="assets/ssl/admin-key.pem"
 CURL_BASE="-sk --cert ${CERT} --key ${KEY}"
 
 # ---------------------------------------------------------------------------
-# Helper: run an API call with pretty-printed status
+# Helper: run an API call, retry transient security-index lag, and fail on errors
 # ---------------------------------------------------------------------------
 api() {
     local method="$1" path="$2" desc="${3:-}" data="${4:-}"
+    local body_file code attempt max_attempts=8
+
+    body_file="$(mktemp)"
+    trap 'rm -f "${body_file}"' RETURN
+
     echo ""
     echo ">>> ${desc:-${method} ${path}}"
-    if [[ -n "${data}" ]]; then
-        curl ${CURL_BASE} -X"${method}" "${BASE_URL}${path}" \
-             -H 'Content-Type: application/json' -d "${data}"
-    else
-        curl ${CURL_BASE} -X"${method}" "${BASE_URL}${path}"
-    fi
-    echo ""
+    for attempt in $(seq 1 "${max_attempts}"); do
+        if [[ -n "${data}" ]]; then
+            code="$(curl -skS --connect-timeout 5 --max-time 30 \
+                --cert "${CERT}" --key "${KEY}" -o "${body_file}" -w '%{http_code}' \
+                -X"${method}" "${BASE_URL}${path}" \
+                -H 'Content-Type: application/json' -d "${data}" || true)"
+        else
+            code="$(curl -skS --connect-timeout 5 --max-time 30 \
+                --cert "${CERT}" --key "${KEY}" -o "${body_file}" -w '%{http_code}' \
+                -X"${method}" "${BASE_URL}${path}" || true)"
+        fi
+
+        echo "  attempt ${attempt}/${max_attempts}: HTTP ${code:-000}"
+        if [[ -s "${body_file}" ]]; then
+            cat "${body_file}"
+            echo ""
+        fi
+
+        if [[ "${code}" =~ ^2[0-9][0-9]$ ]]; then
+            return 0
+        fi
+
+        if [[ "${code}" =~ ^4[0-9][0-9]$ ]]; then
+            echo "ERROR: ${desc:-${method} ${path}} was rejected permanently (HTTP ${code})." >&2
+            return 1
+        fi
+
+        if (( attempt < max_attempts )); then
+            echo "  transient response; waiting 10s before retry ..."
+            sleep 10
+        fi
+    done
+
+    echo "ERROR: ${desc:-${method} ${path}} did not succeed after ${max_attempts} attempts." >&2
+    return 1
 }
 
 # ---------------------------------------------------------------------------
 # Wait until the cluster is at least yellow before doing anything
 # ---------------------------------------------------------------------------
 wait_for_cluster() {
-    local max=30 attempt=0 status=""
-    echo "Waiting for cluster health (yellow or green) ..."
+    local max=30 attempt=0 status="" security_code=""
+    echo "Waiting for cluster health (yellow or green) and Security API readiness ..."
     while (( attempt < max )); do
         status=$(curl ${CURL_BASE} -s "${BASE_URL}/_cluster/health" \
                  | grep -o '"status":"[^"]*"' | cut -d'"' -f4 2>/dev/null || true)
-        if [[ "${status}" == "green" || "${status}" == "yellow" ]]; then
-            echo "Cluster is ready (status: ${status})"
+        security_code="$(curl -skS --connect-timeout 5 --max-time 15 \
+            --cert "${CERT}" --key "${KEY}" -o /dev/null -w '%{http_code}' \
+            "${BASE_URL}/_plugins/_security/api/internalusers" || true)"
+        if [[ ( "${status}" == "green" || "${status}" == "yellow" ) && "${security_code}" == "200" ]]; then
+            echo "Cluster and Security API are ready (status: ${status}, security HTTP: ${security_code})"
             return 0
         fi
         (( attempt++ ))
-        echo "  attempt ${attempt}/${max}: status='${status}', retrying in 5s ..."
+        echo "  attempt ${attempt}/${max}: cluster='${status:-unknown}', security_http='${security_code:-000}', retrying in 5s ..."
         sleep 5
     done
-    echo "ERROR: cluster did not become ready after $(( max * 5 ))s" >&2
+    echo "ERROR: cluster or Security API did not become ready after $(( max * 5 ))s" >&2
+    echo "       Last state: cluster='${status:-unknown}', security_http='${security_code:-000}'" >&2
     exit 1
 }
 

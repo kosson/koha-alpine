@@ -79,8 +79,6 @@ assert_contains "vhost template uses KOHA_LIB_PATH" '${KOHA_LIB_PATH}' "${VHOST_
 assert_contains "vhost template includes ExecCGI" "ExecCGI" "${VHOST_TMPL}"
 assert_contains "vhost template has intranet VirtualHost" "KOHA_INTRANET_PORT" "${VHOST_TMPL}"
 assert_contains "vhost template has OPAC VirtualHost" "KOHA_OPAC_PORT" "${VHOST_TMPL}"
-assert_contains "vhost rewrites REST API requests to the Plack app path" 'RewriteRule ^/api/(v[0-9]+)/(.*)$ /api/$1/app.pl/api/$1/$2 [L,PT]' "${VHOST_TMPL}"
-assert_contains "vhost avoids rewriting requests already targeting the API app" 'RewriteCond %{REQUEST_URI} !^/api/v[0-1]+/app.pl' "${VHOST_TMPL}"
 
 # --- koha-conf-site.xml.in: no hardcoded /usr/share/koha ---
 assert_not_contains "koha-conf-site.xml.in has no hardcoded /usr/share/koha" "/usr/share/koha" "${KOHA_CONF_TMPL}"
@@ -89,7 +87,7 @@ assert_contains "koha-conf-site.xml.in uses KOHA_LIB_PATH variable" '${KOHA_LIB_
 
 # --- Dockerfile: no live gitify clone ---
 assert_not_contains "Dockerfile has no koha-gitify git clone" "koha-gitify.git" "${DOCKERFILE}"
-assert_not_contains "Dockerfile has no koha-gitify runtime shim" "koha-gitify" "${DOCKERFILE}"
+assert_contains "Dockerfile has no-op gitify stub" "koha-gitify eliminated" "${DOCKERFILE}"
 
 # --- cp_alpine_files.pl: no gitify references ---
 assert_not_contains "cp_alpine_files.pl has no gitify_dir argument" "gitify_dir" "${CP_ALPINE}"

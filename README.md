@@ -1,10 +1,10 @@
 # Alpine Linux Koha Docker Environment
 
-A modern Koha library management system runtime on Alpine Linux 3.20 by default (configurable with the Docker build argument) with SSL/TLS database connectivity.
+A modern, lightweight Koha library management system runtime on Alpine Linux 3.24.1 with production-grade SSL/TLS database connectivity.
 This setting and arrangements are originated in KTD Koha - https://gitlab.com/koha-community/koha-testing-docker.
 
 This setup enables development and testing contexts. Also, it promotes OpenSearch integration for indexing purposes.
-This Alpine adaptation is based on the earlier https://github.com/kosson/koha-docker project and is intended to provide a smaller, production-oriented runtime while retaining a separate development image.
+The main reason for developing this alternative is resource based, and production oriented. Its sister repo https://github.com/kosson/koha-alpine still uses Debian/Ubuntu, but the space used for the image is rather big. Also Debian/Ubuntu operating systems are very well endowed with all it needs for development.
 
 The resulting Koha container is using the components it depends on as separate services. These are MariaDB (the database), RabbitMQ (the message queue messenger), Memcached (caching manager). OpenSearch version 3.6 is used for indexing, the cluster being provided as a separate service added to those who are raised all together using the `docker-compose-alpinekoha` orchestrator file.
 
@@ -26,8 +26,6 @@ Skills wise, you need to know how to use a terminal shell, and to use a Linux/GN
 12. [OpenSearch Maintenance Tasks](#opensearch-maintenance-tasks)
 13. [Reproducible Rebuild and Validation (Clean Cycle)](#reproducible-rebuild-and-validation-clean-cycle)
 14. [Development Workflow](#development-workflow)
-15. [Production Release, Backup, and Rollback](docs/Alpine-migration/Phase-F-release-operations.md)
-16. [Operator handbook](docs/Alpine-migration/operator-handbook.md) (which procedure to use, duties, rollback, escalation)
 
 ## Quick Start
 
@@ -37,42 +35,11 @@ Skills wise, you need to know how to use a terminal shell, and to use a Linux/GN
 - Sufficient disk space (1.8GB for base image + database volume)
 - At least 16 GB of RAM (OpenSearch cluster is RAM hungry)
 - Network connectivity for initial image build
-- Disk space for the Koha source code (about 1 GB). By default it is cloned for you into the `koha/` folder of this project; you do not need to prepare anything
+- A writable local clone path for Koha source (modify the `SYNC_REPO` value in env/.env)
 
 ### Start From Zero (Layman Path)
 
 Use this path if this is your first run on a machine.
-
-#### Step 0: Which `env/.env` values do I need? (Demo vs Production)
-
-**In plain words:** `env/.env` is your personal settings sheet (passwords, ports, paths). Run `./stack-alpine.sh init` to create it from `env/template.env`, the form shipped with the project. An existing file is kept unchanged. Other stack commands and `./scripts/use-demo-credentials.sh` also create the default file if it is missing. Git ignores your local file, but protect it like any other file containing passwords. If you need a clean sheet, back up any settings you need, delete `env/.env`, and run `init` again.
-
-Koha reads `env/.env` by default. It is your own local file: it is created from `env/template.env` the first time you run `./stack-alpine.sh` or `./scripts/use-demo-credentials.sh`, and Git ignores it, so your passwords are never committed. Only the values below differ between a test session and a real deployment.
-
-| Value in `env/.env` | Demo / test session | Production |
-|---|---|---|
-| `SYNC_REPO` | **You** (the person running the stack) decide. Leave it empty to use the `koha/` folder inside this project (cloned automatically); set an absolute path only to keep the source elsewhere | Not mounted; the source is baked into the image |
-| `KOHA_DB_ROOT_PASSWORD`, `KOHA_DB_PASSWORD`, `KOHA_RABBITMQ_PASS`, `KOHA_PASS` | Run `./scripts/use-demo-credentials.sh` (public `demo-*` values, not secrets) | Your own unique secrets; `demo-*`, `change_me*`, `password` and `koha` are refused |
-| `OPENSEARCH_INITIAL_ADMIN_PASSWORD` | Demo value from the same script (full mode only) | Unique secret, identical in `OpenSearch-3.6/.env` |
-| `KOHA_ALPINE_ELASTICSEARCH` | `no` (Koha only) or `yes` (with OpenSearch) | Same |
-| `ELASTIC_OPTIONS` | Leave blank; a default is built when OpenSearch is on | Leave blank or set your own |
-| `KOHA_GIT_TAG` | Default is fine | Pin the exact release, e.g. `v26.05.01-1` (`./stack-alpine.sh latest-tag --apply`) |
-| `KOHA_PROD_TLS_DIR` | Not used (demo TLS certificates are generated) | **Required:** absolute path outside the repository holding your own `ca-cert.pem`, `server-cert.pem`, `server-key.pem`, `client-cert.pem`, `client-key.pem` (no `ca-key.pem`) |
-| `KOHA_PROD_PROJECT` | Not used | Set to the exact existing Compose project name when upgrading, so the data volumes are kept |
-| `KOHA_BACKUP_GPG_RECIPIENT`, `KOHA_BACKUP_ASSET_PATHS` | Not needed | GPG key for encrypted backups; absolute paths of extra assets to back up |
-
-Demo start: `./scripts/use-demo-credentials.sh`, then `./stack-alpine.sh start`.
-**Production, in order** (enter your own passwords at step 2, before anything is started):
-
-1. Run `./stack-alpine.sh init` to create `env/.env` from the template if missing. It preserves an existing file and starts nothing.
-2. Open `env/.env` and type your own unique values for `KOHA_DB_ROOT_PASSWORD`, `KOHA_DB_PASSWORD`, `KOHA_RABBITMQ_PASS`, `KOHA_PASS` (and `OPENSEARCH_INITIAL_ADMIN_PASSWORD` if you use OpenSearch). Do **not** run `use-demo-credentials.sh`. Set `KOHA_PROD_TLS_DIR` and the other production values from the table above.
-3. Generate the TLS files, for example `./scripts/generate-prod-tls.sh /absolute/path/outside/repo/tls`. The final `tls` directory must **not already exist**, even if empty; the script creates it. Choose a new path where the adjacent `tls.ca-private` directory does not exist either. Use that same `tls` path for `KOHA_PROD_TLS_DIR`.
-4. Only now run `./stack-alpine.sh start --image-mode prod`. It refuses to start if a password is empty or a demo value.
-
-After setting `KOHA_PROD_TLS_DIR`, inspect the production volume identities with
-`./stack-alpine.sh volumes --image-mode prod`, then follow the
-[Production Release, Backup, and Rollback guide](docs/Alpine-migration/Phase-F-release-operations.md)
-and the [operator handbook](docs/Alpine-migration/operator-handbook.md).
 
 #### Step 1: Choose your mode
 
@@ -102,49 +69,58 @@ docker network create knonikl || true
 docker network create frontend || true
 ```
 
-Koha reads its settings from `env/.env` by default; no extra configuration path is needed. The file is created automatically from `env/template.env` (and is ignored by Git).
-`SYNC_REPO` (where the Koha source code lives on your computer) is **optional and set by you**: leave it empty and the script clones Koha into the `koha/` folder of this project; fill it only to point to a Koha checkout you already have or want somewhere else. For a **test session**, fill the passwords with the public demo values (they are not secrets):
+Create the `.env` file that contains all the environment variables needed to begin the project.
 
 ```bash
-./scripts/use-demo-credentials.sh
+# Create your local env file for Koha usage
+cp env/template.env env/.env
 ```
 
-For a **real deployment**, type unique secrets into `env/.env` instead (production mode refuses `demo-*` passwords) and do not commit or share the file. Advanced: set `KOHA_ENV_FILE=/absolute/path` to use a different file. For full mode, the OpenSearch stack uses its own local `.env` file (created in Step 3); the certificate setup generates the other OpenSearch secrets locally.
+Create the `.env` file in the OpenSearch-3.6 subfolder that is needed to start OpenSearch cluster. Observe that the `.env` file you've just created by copying the template has in the end the following two lines similar to the:
+
+```ini
+OS_COMPLIANCE_SALT=ZLqnAIFnRMj2wTFw
+OS_QUERY_MASTERKEY=0217e69bff29bc67dc12c16d84904a85
+```
+
+Those will be overwritten soon enough.
+
+```bash
+# Create OpenSearch env file for OpenSearch usage
+cp OpenSearch-3.6/template.env OpenSearch-3.6/.env
+```
+
+Now edit `env/.env` and set at minimum:
+
+1. `SYNC_REPO` -> absolute path to your local `koha/` source folder. The `koha` subfolder will be populated with the original cloned sources. For example `SYNC_REPO=/mnt/beckie2/DEVELOPMENT/koha-alpine/koha`.
+2. `KOHA_DB_ROOT_PASSWORD` -> replace template/default value `change_me_before_first_start` with your own secret.
+3. `KOHA_ALPINE_ELASTICSEARCH` -> `no` (simple mode) or `yes` (full mode). For a full test, one should consider using the OpenSearch as search engine.
+
+If you selected full mode (`yes`), ensure these credentials values match for `OPENSEARCH_INITIAL_ADMIN_PASSWORD`:
+
+1. `env/.env`: `OPENSEARCH_INITIAL_ADMIN_PASSWORD`
+2. `OpenSearch-3.6/.env`: `OPENSEARCH_INITIAL_ADMIN_PASSWORD`
+
+Initially it comes with a dummy password that match. Be very careful at this step if you modify in one place.
 
 #### Step 3: OpenSearch first-run bootstrap (only if full mode)
 
-Copy the sanitized OpenSearch template into its ignored local config file, set a unique admin password, and restrict file access before generating local auth config:
-
-```bash
-cp OpenSearch-3.6/template.env OpenSearch-3.6/.env
-chmod 600 OpenSearch-3.6/.env
-nano OpenSearch-3.6/.env
-```
-
-Set `OPENSEARCH_INITIAL_ADMIN_PASSWORD` in both local env files to the same unique value. The certificate setup generates the compliance salt, SQL masterkey, internal-user hashes, and Dashboards password config locally; it
-does not print those values or modify tracked auth templates.
-Then pull the OpenSearch official image and prepare the local certificate files.
-First, pull the OpenSearch image if you don't have it already:
+Remember to copy `template.env` to `.env` in the OpenSearch-3.6 subfolder: `cp OpenSearch-3.6/template.env OpenSearch-3.6/.env` prior to the following operations. We move with the pulling of the OpenSearch official image and the creation of the credentials needed to operate the OpenSearch cluster (credentials needed for authorized communication among the nodes).
+First, pull the OpenSearch image:
 
 ```bash
 docker pull opensearchproject/opensearch:3.6.0
 ```
 
-Then, make sure you are in the OpenSearch-3.6 subdirectory: `cd OpenSearch-3.6`. Here, you need to create the certificates needed for authorization and authentication.
-
-```bash
-# Ensure OpenSearch cert set is created correctly
-./opensearch_local_certificates_creator.sh
-```
-
-If all goes well, start the cluster for the first time and ensure the setup reaches the green light. Run the following command:
+Then, make sure you are in the OpenSearch-3.6 subdirectory: `cd OpenSearch-3.6`. Run the following command to raise the OpenSearch cluster:
 
 ```bash
 # First-time cluster bring-up rehearsal
 ./raise-from-ground-up.sh
 ```
 
-If the cluster is raised and green (message in Terminal: `[raise-from-ground-up] Cluster status=yellow, nodes=5`), bring it down before the next step (rehearsal only; never on a production project) `docker compose down -v --remove-orphans`. It will be brought back soon enough by another script in the next step. Remember to go up a level to the root directory if the project: `cd ..`.
+If the cluster is raised and green (message in Terminal: `Cluster status=green, nodes=5`) all is ready for the next step.
+Now, bring it down before the next step `docker compose down -v --remove-orphans`. It will be brought back soon enough by another script in the next step. Remember to go up a level to the root directory if the project: `cd ..`.
 
 #### Step 4: Build and start Koha stack
 
@@ -157,14 +133,10 @@ Use this when you are actively editing Koha code. The `./koha` directory from yo
 ```bash
 # Build the dev image (target: dev-runtime, ~5-10 min first time)
 ./stack-alpine.sh build --image-mode dev --build-koha
-```
 
-```bash
 # Prepare MariaDB TLS client cert/key and auto-wire env/.env
 ./stack-alpine.sh tls-client-cert
-```
 
-```bash
 # Start the full managed stack in dev mode
 ./stack-alpine.sh start --image-mode dev
 ```
@@ -242,11 +214,10 @@ container).
 
 Login defaults come from `env/.env`:
 
-1. Username: `admin` (`KOHA_ADMIN_USER`)
-2. Password: `KOHA_ADMIN_PASS`, or `KOHA_PASS` if it is empty
+1. Username: `KOHA_USER`
+2. Password: `KOHA_PASS`
 
-With the demo credentials the password is `demo-koha-password`. `KOHA_USER`
-(`koha`) is only the Koha instance/database user, not a staff login.
+By default is user `koha` and password `koha`.
 
 #### If you need to fully restart from zero later
 
@@ -270,7 +241,7 @@ First, bring the OpenSearch image with `docker pull opensearchproject/opensearch
 Second, create the necessary credential files. Run the `opensearch_local_certificates_creator.sh` script. This script will take into consideration the existing environment variables, and based on that will generate the necessary certificate files in the `./OpenSearch-3.6/assets/ssl` subfolder. At the moment of first run, the `.OpenSearch-3.6/assets/opensearch/data` subfolder will be created containing the corresponding data for each node of the cluster.
 
 The following details are useful in case you run into trouble with the OpenSearch cluster.
-Use the same owner-generated OpenSearch password in the Koha and OpenSearch local environment files, then regenerate local certificates as documented.
+If you modified the password used for OpenSearch, this meaning the values of `ELASTIC_OPTION` and as a consequence also the value of `OPENSEARCH_INITIAL_ADMIN_PASSWORD` in the `env/.env` file, make sure you modify the value of `OPENSEARCH_INITIAL_ADMIN_PASSWORD` in the `.env` file in the OpenSearch-3.6 subfolder as well. Remember that if you have modified the password for the aforementioned environment variables you MUST run the `opensearch_local_certificates_creator.sh` script. Otherwise, the cluster is not forming. Node `os01` errors out. Create also the `OpenSearch-3.6/assets/ssl` subfolder if not found.
 
 **Warning:** do not create or replace files under `OpenSearch-3.6/assets/ssl/` manually. OpenSearch expects `root-ca.pem`, `admin.pem`, and the per-node PEM files to be regular files, not directories. If a cert path is missing when Docker Compose starts, Docker can create a directory at that path and OpenSearch will abort with an error like `.../root-ca.pem - is a directory`. Always regenerate the certificate set with `opensearch_local_certificates_creator.sh` instead of creating placeholders by hand.
 
@@ -279,7 +250,7 @@ Requirements for a viable password for OpenSearch:
 - minimum length 10
 - uppercase + lowercase + digit + special character
 
-**OpenSearch password:** Set the same unique locally generated value in the Koha and OpenSearch local environment files. Do not rely on repository examples or defaults.
+**OpenSearch password:** `OPENSEARCH_INITIAL_ADMIN_PASSWORD` in `env/.env` file and `OPENSEARCH_INITIAL_ADMIN_PASSWORD` in the `OpenSearch-3.6/.env` file must match. Both files ship with the same default value: `test@Cici24#ANA`. Verify also the `./OpenSearch-3.6/assets/dashboards/opensearch_dashboards.yml` file to have the same password: `opensearch.password: "test@Cici24#ANA"`. Otherwise you will get into a credential drift, and your OpenSearch cluster will not form.
 
 The OpenSearch-3.6 folder provides you with two important scripts that help raising the cluster:
 
@@ -290,7 +261,7 @@ The first should be run prior to anything else, and the second when you made som
 
 #### OpenSearch credential drift note (important)
 
-The password in `OpenSearch-3.6/.env` can differ from the password stored in an existing OpenSearch security index, even when it matches the value in `env/.env`. The cluster can be green while Basic Auth fails with HTTP 401: the `os01` health check uses a certificate, not the admin password.
+If `OPENSEARCH_INITIAL_ADMIN_PASSWORD` drifts between `env/.env` and `OpenSearch-3.6/.env`, OpenSearch can stay green while Basic Auth starts failing with HTTP 401. The `os01` health check is certificate-based, so it will not detect this on its own.
 
 Symptoms are usually:
 
@@ -298,40 +269,49 @@ Symptoms are usually:
 - `curl -u admin:<password>` returns 401.
 - Koha or Dashboards show auth errors even though `os01` is running.
 
-`./stack-alpine.sh start` checks cluster health using the admin certificate,
-then verifies Basic Auth using the password in `OpenSearch-3.6/.env`. On
-authentication failure it stops with an HTTP 401 message; it does not
-automatically modify cluster users or role mappings.
+`./stack-alpine.sh start` now self-heals this case before Koha starts: it syncs Koha's `ELASTIC_OPTIONS` with `OpenSearch-3.6/.env`, probes the cluster, and reruns `initial_api_calls.sh` if OpenSearch still answers 401.
 
-To recover, restore the actual cluster admin password in both environment
-files, or coordinate an admin-password rotation with the cluster operator.
-Changing an environment file alone does **not** update an existing security
-index. Check dependent clients and Dashboards credentials when rotating
-passwords. Do not reset the cluster to fix a password mismatch: a reset can
-destroy existing data.
+For a fully clean recovery, reset and rebuild OpenSearch from zero:
+
+```bash
+docker pull opensearchproject/opensearch:3.6.0
+cd OpenSearch-3.6
+./raise-from-ground-up.sh
+```
+
+If you need an in-place live credential resync on an already running cluster, use:
+
+```bash
+set -a && source .env && set +a && bash initial_api_calls.sh
+docker compose up -d --force-recreate os01
+```
 
 #### Reindexing Koha records into OpenSearch
 
 If Koha shows `Records are not indexed in Elasticsearch` in the staff interface, run the rebuild from inside the Koha application container, not from the OpenSearch container:
 
 ```bash
-docker compose -f docker-compose-alpinekoha.yml -f docker-compose.prod.yml exec -T koha \
-  koha-elasticsearch --rebuild --reset --delete --verbose <instance-name>
+docker exec -it <koha-container-name> bash
+koha-elasticsearch --rebuild -d -b -a <instance-name>
 ```
 
-Use the production Compose configuration and actual instance name. For this repository the instance is commonly `kohadev`. This is the OpenSearch/Elasticsearch index rebuild path; the Debian Zebra command is not supported by the Alpine runtime.
+Use your actual Koha container name and instance name. For this repository the instance is commonly `kohadev` for example `docker exec -it koha-alpine-koha-1 bash` followed by `koha-elasticsearch --rebuild -d -b -a kohadev`.
 
 Keep these values aligned every time you rotate credentials:
 
 - `env/.env` -> `OPENSEARCH_INITIAL_ADMIN_PASSWORD`
 - `OpenSearch-3.6/.env` -> `OPENSEARCH_INITIAL_ADMIN_PASSWORD`
 - `env/.env` -> `ELASTIC_OPTIONS` (`<userinfo>admin:...`)
-- The running cluster's stored admin password, and any separate Dashboards
-  service credentials and clients affected by the rotation.
+- `OpenSearch-3.6/assets/dashboards/opensearch_dashboards.yml` -> `opensearch.password`
 
-The generated `OpenSearch-3.6/assets/local-config/` files are local startup
-configuration; changing them does not by itself update a running security
-index. Coordinate any live changes with the cluster operator.
+After changing credentials, apply and refresh:
+
+```bash
+cd OpenSearch-3.6
+set -a && source .env && set +a && bash initial_api_calls.sh
+docker compose up -d --force-recreate os01
+docker compose ps os01 dashboards
+```
 
 Recommended check after you start all the services:
 
@@ -346,11 +326,13 @@ As a rule of thumb it is wise to start the OpenSearch cluster prior to anything.
 ```bash
 cd /path/to/your/koha-alpine
 
-# 1. Test session: fill passwords with the public demo values
-./scripts/use-demo-credentials.sh
+# 1. Copy environment template (if first time)
+cp env/template.env env/.env
 
 # 2. Edit env/.env (minimum required before first start)
-# - SYNC_REPO: optional, leave empty to use ./koha (set by you only if the source lives elsewhere)
+# - set SYNC_REPO to your local koha path
+# - set KOHA_DB_ROOT_PASSWORD to a non-default secret
+# - optionally set KOHA_DB_PASSWORD, KOHA_USER, KOHA_PASS
 
 # 3. Build the Alpine image (first run or after Dockerfile changes)
 docker compose -f docker-compose-alpinekoha.yml build
@@ -365,7 +347,7 @@ docker compose -f docker-compose-alpinekoha.yml build
 Important:
 
 1. Do not keep `KOHA_DB_ROOT_PASSWORD=change_me_before_first_start`.
-2. Keep your env file local and never commit it. Real deployments must use unique secrets.
+2. The `.env` file contains secrets; keep it local and never commit it.
 
 ### Verify Bootstrap Success (Required Before Endpoint Tests)
 
@@ -399,8 +381,8 @@ and assumes pure `mod_cgi`-only serving; treat it as legacy/secondary.
 
 By default, staff login uses values from `env/.env`:
 
-1. Username: `admin` (`KOHA_ADMIN_USER`; not `KOHA_USER`)
-2. Password: `KOHA_ADMIN_PASS`, or `KOHA_PASS` if it is empty
+1. Username: `KOHA_USER` (commonly `koha`)
+2. Password: `KOHA_PASS`
 
 Use the staff interface at [http://localhost:8081](http://localhost:8081).
 
@@ -472,12 +454,11 @@ For the complete command reference, flag descriptions, and worked examples see
 ./stack-alpine.sh start                           # fresh DB + demo data (dev mode, default)
 ./stack-alpine.sh start --no-fresh-db             # resume with existing database
 ./stack-alpine.sh start --no-demo-data            # fresh DB, empty catalogue
-./stack-alpine.sh restart                         # DEV: reset DB + recreate Koha only (OS stays up)
+./stack-alpine.sh restart                         # reset DB + recreate Koha only (OS stays up)
 ./stack-alpine.sh stop                            # stop the whole stack
 ./stack-alpine.sh status                          # show container health summary
 ./stack-alpine.sh logs                            # tail Koha startup logs
-./stack-alpine.sh volumes --image-mode prod       # read-only: which project/volumes will be used
-./stack-alpine.sh reset                           # ⚠ destructive, dev only: removes containers + volumes
+./stack-alpine.sh reset                           # ⚠ destructive: removes containers + volumes
 ```
 
 ### Building images
@@ -513,11 +494,8 @@ compose project name derive from it automatically.
 
 ### Backup and restore
 
-Production backups must be GPG-encrypted and taken at least every 48 hours (owner policy: RPO 2 days, RTO 24 hours, two-week retention). OpenSearch indexes are rebuilt after restore, not backed up. Full details: [Phase F guide](docs/Alpine-migration/Phase-F-release-operations.md).
-
 ```bash
-./stack-alpine.sh backup                                             # Koha must be stopped; saves to ./backups/
-KOHA_BACKUP_GPG_RECIPIENT=<key-id> ./stack-alpine.sh backup         # GPG-encrypted .gpg archive (required for production)
+./stack-alpine.sh backup                                             # saves to ./backups/
 ./stack-alpine.sh backup --output /tmp/koha-backup.tar.gz
 ./stack-alpine.sh restore backups/koha-backup-20260804T120000Z.tar.gz
 ```
@@ -525,8 +503,6 @@ KOHA_BACKUP_GPG_RECIPIENT=<key-id> ./stack-alpine.sh backup         # GPG-encryp
 ## SSL Certificate Management
 
 ### Overview
-
-> **Production:** the certificates described here are demo/development material. Production mode requires your own certificates in `KOHA_PROD_TLS_DIR` (absolute path outside the repository) and rejects demo credentials; see [Phase F](docs/Alpine-migration/Phase-F-release-operations.md#koha-to-mariadb-tls).
 
 The Koha Alpine container uses **SSL/TLS encryption for all MariaDB database connections**. The certificates are pre-generated and included in the image at `/etc/mysql/ssl/`.
 
@@ -740,34 +716,29 @@ docker compose -f docker-compose-alpinekoha.yml up -d
 ### Initial Setup
 
 ```bash
-# Test session: fill passwords with the public demo values (edits env/.env)
-./scripts/use-demo-credentials.sh
+# Copy template (first time only)
+cp env/template.env env/.env
+
+# Edit with your settings
 nano env/.env
 ```
 
 Mandatory first-start edits:
 
-1. `SYNC_REPO` is optional and set by you: empty means the `koha/` folder of this project (cloned automatically); otherwise it must point to your Koha source directory.
-2. Set `KOHA_DB_ROOT_PASSWORD`, `KOHA_DB_PASSWORD`, and `KOHA_RABBITMQ_PASS` to unique local secrets.
-3. Set `KOHA_PASS` or `KOHA_ADMIN_PASS` to the initial Koha superlibrarian password.
-
-`env/demo-credentials.env` holds public demo passwords for test sessions (not secrets).
-Production mode rejects them. Real secrets must never be committed. The main stack
-wrapper and `netcheck.sh` use `env/.env` unless `KOHA_ENV_FILE` is exported.
+1. `SYNC_REPO` must point to your local Koha source directory.
+2. `KOHA_DB_ROOT_PASSWORD` must be changed from the template placeholder/default.
 
 ### Essential Variables
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `SYNC_REPO` | empty = `./koha` | Set by you, optional: path to Koha source code (mounted into container in dev mode) |
+| `SYNC_REPO` | `/mnt/beckie2/DEVELOPMENT/koha-alpine/koha` | Path to Koha source code (mounted into container) |
 | `KOHA_INSTANCE` | `kohadev` | Library instance name |
-| `KOHA_DB_PASSWORD` | Required; no default | Koha database password |
-| `KOHA_DB_ROOT_PASSWORD` | Required; no default | Database root password |
-| `KOHA_RABBITMQ_PASS` | Required; no default | RabbitMQ password |
-| `KOHA_PASS` | Required for first bootstrap | Initial Koha superlibrarian password |
+| `KOHA_DB_PASSWORD` | `password` | Database password (change in production!) |
+| `KOHA_DB_ROOT_PASSWORD` | `password` | Database root password |
 | `KOHA_OPAC_PORT` | `8080` | Public catalog port |
 | `KOHA_INTRANET_PORT` | `8081` | Staff interface port |
-| `KOHA_ALPINE_IMAGE_TAG` | `kosson/koha-alpine:26.11` | Docker image to use |
+| `KOHA_ALPINE_IMAGE_TAG` | `kosson/koha-alpine-dev:<Koha release slug>` | Development image tag derived by `stack-alpine.sh` from `KOHA_GIT_TAG` |
 | `KOHA_ALPINE_SKIP_YARN_INSTALL` | `no` | Skip frontend build (set to `yes` for faster start) |
 | `KOHA_ALPINE_ELASTICSEARCH` | `no` | Enable Elasticsearch search (requires additional setup) |
 | `APPLY_KOHA_PATCHES` | `no` | Apply `patches/*.patch` to mounted Koha source at startup (opt-in) |
@@ -840,7 +811,7 @@ docker compose -f docker-compose-alpinekoha.yml up -d
 cat > env/.env << EOF
 SYNC_REPO=/path/to/custom/koha
 KOHA_INSTANCE=mylib
-KOHA_DB_PASSWORD=<set-in-local-env>
+KOHA_DB_PASSWORD=mysecretpassword
 KOHA_ALPINE_SKIP_YARN_INSTALL=no
 EOF
 
@@ -900,7 +871,7 @@ Important behavior differences:
 
 1. Development mode requires a valid `SYNC_REPO` path.
 2. Production mode does not mount `SYNC_REPO`; the Koha tree is built into the image.
-3. By default, production uses a version-derived Compose project (`koha-prod-<version-slug>`). Set `KOHA_PROD_PROJECT` to one stable name to keep the same project-scoped data volumes across releases; see the [release and rollback guide](docs/Alpine-migration/Phase-F-release-operations.md).
+3. Production mode uses a version-derived compose project name (`koha-prod-<version-slug>`), which helps keep container names tied to Koha version context.
 
 ### Build and start in Development context
 
@@ -923,37 +894,10 @@ Notes:
 
 Use this for immutable, version-pinned runtime builds.
 
-#### Before you build or start
-
-1. **Prepare the local environment file.** From the project directory, run:
-
-   ```bash
-   ./stack-alpine.sh init
-   ```
-
-   This creates a missing `env/.env` from `env/template.env`, without starting containers, creating volumes or generating credentials or TLS files. If the file already exists, it is left unchanged. If you use a
-   custom `KOHA_ENV_FILE`, create that file yourself; `init` checks that it exists but does not create it.
-2. **Before the first start**, open `env/.env` and set your own unique, strong values for `KOHA_DB_ROOT_PASSWORD`, `KOHA_DB_PASSWORD`, `KOHA_RABBITMQ_PASS` and `KOHA_PASS`. The initial staff username is `admin` by default, and its password is `KOHA_PASS` unless `KOHA_ADMIN_PASS` is set. Do not run `scripts/use-demo-credentials.sh` for production.
-3. Set `KOHA_PROD_TLS_DIR` in `env/.env` to an absolute path **outside the repository** for your deployment's MariaDB TLS files. For example, choose `/home/your-user/koha-prod-tls`, replacing `your-user` with your actual
-   username. To generate new files, run:
-
-   ```bash
-   ./scripts/generate-prod-tls.sh /home/your-user/koha-prod-tls
-   ```
-
-   Use the same path in both places. **Do not create the final `koha-prod-tls` directory yourself:** the generator creates it. It refuses to run if that path already exists, even if the directory is empty, and
-   reports `Already exists`. Again, do not create the path by hand. Choose where and pass it to the script. Should ne a path outside the cloned repository and update `KOHA_PROD_TLS_DIR` to match before retrying.
-
-   Also choose a path whose adjacent `koha-prod-tls.ca-private` directory does not exist: the generator does not refuse an existing CA directory and could overwrite files in it. It creates that directory for the CA signing key; keep the key secure and do not mount it into containers.
-4. If using OpenSearch, set `KOHA_ALPINE_ELASTICSEARCH=yes` and make `OPENSEARCH_INITIAL_ADMIN_PASSWORD` match the cluster's password in `OpenSearch-3.6/.env`. Otherwise set `KOHA_ALPINE_ELASTICSEARCH=no`.
-5. Run `./stack-alpine.sh volumes --image-mode prod` to inspect the selected project and volume identities. For an existing deployment, set `KOHA_PROD_PROJECT` to its exact project name to preserve its volumes.
-
-See [Step 0](#step-0-which-envenv-values-do-i-need-demo-vs-production) for the configuration table, and the
-[production operations guide](docs/Alpine-migration/Phase-F-release-operations.md) for release, backup and TLS requirements. Changing passwords in `env/.env` after a database or broker volume is initialized does not itself rotate those credentials.
-
 #### Step 1 — select the Koha release you want to bake in
 
-`KOHA_GIT_TAG` in `env/.env` is the **single source of truth** for which Koha version is baked into the prod image. Set it with the `latest-tag` helper before every prod build.
+`KOHA_GIT_TAG` in `env/.env` is the **single source of truth** for which Koha version is
+baked into the prod image. Set it with the `latest-tag` helper before every prod build.
 
 ```bash
 # See what the current upstream latest release is (no changes to env/.env)
@@ -967,8 +911,7 @@ See [Step 0](#step-0-which-envenv-values-do-i-need-demo-vs-production) for the c
 # The leading 'v' is optional: --apply 25.11.06-1 works the same way
 ```
 
-Available tags can be listed with the following command also:
-
+Available tags can be listed with:
 ```bash
 git ls-remote --tags https://git.koha-community.org/Koha-community/Koha.git \
   | grep 'refs/tags/v2' | grep -v '\^{}' \
@@ -1115,16 +1058,13 @@ docker compose -f docker-compose-alpinekoha.yml logs koha | grep -i "can't locat
 #### Rebuild Search Indexes
 
 ```bash
-# Inside the Koha container, when OpenSearch/Elasticsearch is configured
-docker compose -f docker-compose-alpinekoha.yml -f docker-compose.prod.yml exec -T koha \
-  koha-shell kohadev -p -c \
-  'perl /kohadevbox/koha/misc/search_tools/rebuild_elasticsearch.pl -r -v -d'
-```
+# Inside container (if Elasticsearch enabled)
+docker compose -f docker-compose-alpinekoha.yml exec koha \
+  koha-rebuild-zebra -f kohadev
 
-`koha-rebuild-zebra` is staged from Koha's Debian manifest, but Zebra binaries
-are not installed in the Alpine image. The hourly task skips Zebra unless both
-`zebraidx` and `zebrasrv` are present. Do not use the Zebra wrapper as an
-OpenSearch index-rebuild command.
+# Note: Currently returns warnings due to disabled Elasticsearch
+# This is non-critical and does not affect HTTP operation
+```
 
 #### OpenSearch Maintenance Tasks
 
@@ -1163,7 +1103,7 @@ cd /path/to/your/koha-alpine
 docker compose -f docker-compose-alpinekoha.yml down --remove-orphans
 
 # 2) Remove Alpine Koha image (if already present)
-docker image rm -f kosson/koha-alpine:26.11 || true
+docker image rm -f kosson/koha-alpine-dev:25-11-06-1 || true
 
 # 3) Rebuild from Dockerfile-Alpine without cache
 docker compose -f docker-compose-alpinekoha.yml build --no-cache koha
@@ -1231,11 +1171,89 @@ docker compose -f docker-compose-alpinekoha.yml exec koha \
 
 ## Architecture
 
-For the current services, image targets, ports, network boundaries, project-scoped
-volumes, and runtime health contract, see the
-[Alpine Runtime Architecture](docs/architecture/18%20-%20Alpine%20Runtime%20Architecture.md).
-The older pages under `docs/architecture/` are explicitly marked as historical
-Ubuntu-era references.
+### Container Stack
+
+```log
+┌─────────────────────────────────────────────────────────────┐
+│  Docker Host (Linux)                                        │
+├─────────────────────────────────────────────────────────────┤
+│                                                             │
+│  ┌──────────────────────────────────────────────────────┐   │
+│  │ Koha Container (Alpine 3.24.1)                       │   │
+│  ├──────────────────────────────────────────────────────┤   │
+│  │                                                      │   │
+│  │  ┌─────────────────┐  ┌───────────────────────────┐  │   │
+│  │  │ Apache2         │  │ Perl/Koha Application     │  │   │
+│  │  │ :8080 (OPAC)    │  │ - run.sh entrypoint       │  │   │
+│  │  │ :8081 (Staff)   │  │ - koha-create bootstrap   │  │   │
+│  │  │                 │  │ - 38+ CPAN modules        │  │   │
+│  │  │ mod_rewrite ✓   │  │ - Yarn/Node.js assets     │  │   │
+│  │  │ mod_cgi ✓       │  │ - /kohadevbox/koha (mount)│  │   │
+│  │  │ mod_proxy_http ✓│  │                           │  │   │
+│  │  └────────┬────────┘  └───────────────────────────┘  │   │
+│  │           │ proxied via unix socket                  │   │
+│  │  ┌────────▼────────┐                                 │   │
+│  │  │ koha-plack       │ Starman + plack.psgi           │   │
+│  │  │ (Plack::App::CGIBin, CGI fallback via mod_cgi      │   │
+│  │  │  for any path not yet proxied)                     │   │
+│  │  └─────────────────┘                                 │   │
+│  │                                                      │   │
+│  │  /etc/mysql/ssl/              (SSL certificates)     │   │
+│  │  - ca-cert.pem, ca-key.pem                           │   │
+│  │  - server-cert.pem, server-key.pem                   │   │
+│  │  - mariadb-ssl.cnf (config)                          │   │
+│  │                                                      │   │
+│  └──────────────────────────────────────────────────────┘   │
+│         │               │               │                   │
+│         └───────┬───────┴───────┬───────┘                   │
+│                 │               │                           │
+│  ┌──────────────▼──┐  ┌─────────▼─────────┐  ┌────────────┐ │
+│  │ MariaDB 10.11   │  │ RabbitMQ 3        │  │ Memcached  │ │
+│  │ :3306 (SSL ✓)   │  │ :61613 (STOMP)    │  │ :11211     │ │
+│  │                 │  │ :15672 (mgmt)     │  │            │ │
+│  │ koha_kohadev    │  │                   │  │ Cache      │ │
+│  │ koha_kohadev_*  │  │ koha_kohadev queue│  │ Sessions   │ │
+│  │                 │  │                   │  │            │ │
+│  └─────────────────┘  └───────────────────┘  └────────────┘ │
+│         │                       │                    │      │
+│         └───────────────────────┼────────────────────┘      │
+│                                 │                           │
+└─────────────────────────────────┼───────────────────────────┘
+                                  │ Network (bridge: kohanet)
+                            Docker compose network
+```
+
+### Build Stages (Dockerfile-Alpine)
+
+| Stage | Purpose | Packages | Modules |
+|-------|---------|----------|---------|
+| Base | Alpine 3.24.1 runtime | perl, apache2, nodejs, openssl | - |
+| Build | Compilation tools | gcc, perl-dev, build-base | CPAN compilation |
+| Perl | CPAN modules | 38+ modules | Text::CSV_XS, Email::*, XML::*, DBIx::*, MARC::*, JSON::* |
+| Apache | Web server | apache2, apache2-utils, apache2-proxy, mod_rewrite, mod_cgi, mod_proxy_http | CGI + Plack-proxy interface |
+| Node.js | Frontend | nodejs, npm, yarn | asset build pipeline |
+| `koha-base` | Shared final image (no VOLUME) | All above | Complete Koha stack, run.sh, templates, misc4dev |
+| `dev-runtime` | Dev image (thin wrapper) | inherits `koha-base` | Adds `VOLUME /kohadevbox/koha` for source bind-mount |
+| `prod-runtime` | Prod image | inherits `koha-base` | Bakes Koha source via `git fetch`; no VOLUME so files persist at runtime |
+
+### SSL/TLS Flow
+
+```log
+Client Request
+    ↓
+[HTTP :8080 (OPAC) or :8081 (Staff)]
+    ↓
+Apache2 (CGI dispatcher)
+    ↓
+Koha Perl Application
+    ↓
+[SSL/TLS :3306]
+    ↓
+MariaDB Database
+    ├─ CA verified: ca-cert.pem ✓
+    ├─ Server verified: server-cert.pem (signed by CA) ✓
+    └─ Connection encrypted: server-key.pem ✓
+```
 
 ## Troubleshooting
 
@@ -1290,7 +1308,6 @@ docker compose -f docker-compose-alpinekoha.yml logs db | grep -i error
 docker compose -f docker-compose-alpinekoha.yml exec db ls -la /etc/mysql/ssl/
 
 # Rebuild with fresh certificates
-# DEVELOPMENT ONLY: -v deletes the data volumes. Never run this against production.
 docker compose -f docker-compose-alpinekoha.yml down -v
 docker compose -f docker-compose-alpinekoha.yml build --no-cache
 docker compose -f docker-compose-alpinekoha.yml up -d
@@ -1615,36 +1632,76 @@ git push origin feature/my-feature
 ## Production Deployment
 
 Production mode now uses the fixed-version image workflow described in `Dual Image Modes (Development vs Production)`.
-For the safe versioned deployment, upgrade, backup, and rollback procedure—including
-the project-scoped volume behavior—follow the
-[Production Release, Backup, and Rollback guide](docs/Alpine-migration/Phase-F-release-operations.md).
+The procedure below is the canonical deployment path.
 
-Do not roll back only the image after a database upgrade: restore the pre-upgrade
-database and matching release configuration first, as detailed in that guide.
-The [end-to-end migration acceptance gates](docs/Alpine-migration/End-to-end-migration-acceptance.md)
-define the additional evidence required before declaring an existing Ubuntu
-installation migrated to Alpine.
+### Pre-Deployment Checklist
 
-Operator documentation map (pick the procedure first):
+- [ ] All modules compile without "Can't locate" errors
+- [ ] Database migrates cleanly (check logs)
+- [ ] Both HTTP ports respond with 200 OK
+- [ ] SSL certificates are current and valid
+- [ ] Environment variables are secured (change default passwords)
+- [ ] Backup database connection string and certificates
+- [ ] Target release values are decided and pinned (`KOHA version` + `Git ref/tag`)
 
-- [Operator handbook](docs/Alpine-migration/operator-handbook.md): which procedure applies, daily/48-hour duties, escalation, tabletop walkthrough.
-- [Migration/upgrade runbook](docs/Alpine-migration/koha-version-migration-runbook.md): Ubuntu-to-Alpine rehearsal and version upgrades.
-- [Roadmap and state assessment](docs/Alpine-migration/2026-10-roadmap-and-state-assessment.md): current gate status.
-- Rehearsal evidence: [G5 recovery](<docs/TRACKER/2026-10-31 — G5 backup and recovery rehearsal.md>), [G7 security/operations](<docs/TRACKER/2026-10-31 — G7 security and operations audit.md>).
+### Deployment Steps
 
-Release validation is intentionally CI-independent. From the repository root,
-run `bash scripts/validate-release-local.sh` to execute the non-project tests,
-validate both Compose configurations, and build the pinned development and
-production images without starting a stack. See the
-[local release procedure](docs/Alpine-migration/Phase-F-release-operations.md)
-and [acceptance gates](docs/Alpine-migration/End-to-end-migration-acceptance.md)
-for required evidence and remaining migration rehearsals.
+Substitute `<VERSION>` and `<TAG>` with the target Koha release (e.g. `26.05.01-1` / `v26.05.01-1`).
 
-### Scaling & Load Balancing (untested ideas)
+```bash
+# 1. Build a fixed-version production image using the released git tag
+./stack-alpine.sh build \
+  --image-mode prod \
+  --koha-version 25.11.06-1 \
+  --koha-ref v25.11.06-1 \
+  --build-koha
 
-> Multi-node or scaled Koha deployment is **outside the validated scope** (see the acceptance gates). The list below is a future design direction and has not been tested.
+# 2. (Optional) Push the resulting image tag to a registry
+docker push kosson/koha-alpine-prod:25.11.06-1
 
-Possible directions:
+# 3. Start the stack in production mode with the exact same version and ref
+./stack-alpine.sh start \
+  --image-mode prod \
+  --koha-version 25.11.06-1 \
+  --koha-ref v25.11.06-1
+
+# 4. Verify services and endpoints
+./stack-alpine.sh status
+curl http://localhost:8080/
+curl http://localhost:8081/
+```
+
+### Direct Compose Alternative (manual)
+
+If you need to deploy without the stack wrapper:
+
+```bash
+KOHA_RELEASE_VERSION=25.11.06-1 \
+KOHA_RELEASE_REF=v25.11.06-1 \
+KOHA_ALPINE_PROD_IMAGE_TAG=kosson/koha-alpine-prod:25.11.06-1 \
+docker compose \
+  -f docker-compose-alpinekoha.yml \
+  -f docker-compose.prod.yml \
+  --env-file env/.env \
+  up -d --build
+```
+
+### Rollback Pattern
+
+To roll back, restart in prod mode with the previous known-good version and tag:
+
+```bash
+./stack-alpine.sh start \
+  --image-mode prod \
+  --koha-version 25.11.06 \
+  --koha-ref v25.11.06
+```
+
+Replace those values with whichever earlier version/ref pair was last confirmed good.
+
+### Scaling & Load Balancing
+
+For multi-server deployment, use:
 - **Traefik** (included in `traefik/`) for reverse proxy
 - **Separate database** (external MariaDB or managed service)
 - **Shared storage** (NFS for Koha files)
@@ -1665,14 +1722,13 @@ See `traefik/README.md` for reverse proxy setup.
 
 ## Version Information
 
-- **Alpine Base:** 3.20 by default (`ALPINE_VERSION` build argument)
-- **Koha release baseline:** `v26.05.01-1` for the currently pinned production build; release refs are configurable
-- **Development image tag:** `kosson/koha-alpine:26.11` by default
+- **Alpine Base:** 3.24.1
+- **Koha Development Image:** version-derived, e.g. `kosson/koha-alpine-dev:25-11-06-1`
 - **MariaDB:** 10.11
 - **RabbitMQ:** 3-management
-- **Node.js:** 22 in the development image; omitted from production runtime
+- **Node.js:** Latest stable (Alpine apk)
 - **Perl:** 5.x (Alpine apk)
-- **Last Updated:** 2026-10-29
+- **Last Updated:** 2026-08-03
 
 ---
 

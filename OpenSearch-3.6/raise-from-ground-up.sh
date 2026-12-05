@@ -26,12 +26,22 @@ NODE_DATA_DIRS=(
     "${DATA_ROOT_DIR}/os05data"
 )
 
+SCRIPT_START_EPOCH="$(date +%s)"
+LAST_PROBE_CODE=""
+LAST_PROBE_BODY=""
+
+elapsed() {
+    echo $(( $(date +%s) - SCRIPT_START_EPOCH ))
+}
+
 log() {
-    printf '[raise-from-ground-up] %s\n' "$*"
+    printf '[%s] [raise-from-ground-up] [+%04ds] %s\n' \
+        "$(date '+%Y-%m-%d %H:%M:%S')" "$(elapsed)" "$*"
 }
 
 die() {
-    printf '[raise-from-ground-up] ERROR: %s\n' "$*" >&2
+    printf '[%s] [raise-from-ground-up] [+%04ds] ERROR: %s\n' \
+        "$(date '+%Y-%m-%d %H:%M:%S')" "$(elapsed)" "$*" >&2
     exit 1
 }
 
@@ -60,53 +70,240 @@ fix_node_data_permissions() {
         bash -lc 'chown -R 1000:1000 /data && chmod -R u+rwX,g+rwX,o-rwx /data'
 }
 
+snapshot_opensearch_debug_state() {
+    local node
+
+    log "---- container states ----"
+    docker compose ps -a os01 os02 os03 os04 os05 dashboards || true
+    for node in os01 os02 os03 os04 os05; do
+        docker inspect "${node}" \
+            --format "${node}: state={{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} restarts={{.RestartCount}} exit={{.State.ExitCode}}" \
+            2>/dev/null || log "${node}: container is absent"
+    done
+
+    log "---- recent OpenSearch errors from all nodes ----"
+    for node in os01 os02 os03 os04 os05; do
+        log "${node}: last 60 log lines containing startup/security/transport errors"
+        docker logs --tail 600 "${node}" 2>/dev/null \
+            | grep -Ei 'error|exception|timeout|security|master|cluster|initialized|started' \
+            | tail -60 || true
+    done
+
+    log "---- cluster health via admin certificate ----"
+    curl -ksS --connect-timeout 5 --max-time 15 \
+        --cert assets/ssl/admin.pem --key assets/ssl/admin-key.pem \
+        https://localhost:9200/_cluster/health?pretty || true
+
+    log "---- Security API health via admin certificate ----"
+    curl -ksS --connect-timeout 5 --max-time 15 \
+        --cert assets/ssl/admin.pem --key assets/ssl/admin-key.pem \
+        https://localhost:9200/_plugins/_security/api/internalusers || true
+
+    log "---- cluster health via configured admin password ----"
+    curl -ksS --connect-timeout 5 --max-time 15 \
+        -u "admin:${OPENSEARCH_INITIAL_ADMIN_PASSWORD}" \
+        https://localhost:9200/_cluster/health?pretty || true
+
+    log "---- security index and node list ----"
+    curl -ksS --connect-timeout 5 --max-time 15 \
+        --cert assets/ssl/admin.pem --key assets/ssl/admin-key.pem \
+        https://localhost:9200/_cat/indices/.opendistro_security?v || true
+    curl -ksS --connect-timeout 5 --max-time 15 \
+        --cert assets/ssl/admin.pem --key assets/ssl/admin-key.pem \
+        https://localhost:9200/_cat/nodes?v || true
+}
+
 wait_for_os01_healthy() {
     local timeout_s="${1:-300}"
-    local start now elapsed status
+    local start now waited status previous_status="" last_report=0
+    local health_output state exit_code restarts
     start="$(date +%s)"
 
+    log "Waiting for os01 health (timeout ${timeout_s}s, poll 5s)..."
     while true; do
         status="$(docker inspect os01 --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' 2>/dev/null || true)"
+        state="$(docker inspect os01 --format '{{.State.Status}}' 2>/dev/null || true)"
+        exit_code="$(docker inspect os01 --format '{{.State.ExitCode}}' 2>/dev/null || echo unknown)"
+        restarts="$(docker inspect os01 --format '{{.RestartCount}}' 2>/dev/null || echo unknown)"
+
+        if [[ "${status}" != "${previous_status}" ]]; then
+            log "os01 state transition: '${previous_status:-absent}' -> '${status:-unknown}' (container=${state:-absent}, restarts=${restarts}, exit=${exit_code})"
+            previous_status="${status}"
+        fi
+
         if [[ "${status}" == "healthy" ]]; then
-            log "os01 is healthy."
+            log "os01 Docker healthcheck passed after $(( $(date +%s) - start ))s."
             return 0
         fi
 
+        if [[ "${state}" == "exited" || "${state}" == "dead" ]]; then
+            snapshot_opensearch_debug_state
+            die "os01 stopped before becoming healthy (state=${state}, exit=${exit_code})."
+        fi
+
         if docker logs --tail 120 os01 2>/dev/null | grep -q 'AccessDeniedException: /usr/share/opensearch/data/nodes'; then
-            docker compose ps os01 || true
-            die "os01 cannot write to bind-mounted data path (/usr/share/opensearch/data). Check ownership/permissions of assets/opensearch/data/os0{1..5}data."
+            snapshot_opensearch_debug_state
+            die "os01 cannot write to bind-mounted data path. Check assets/opensearch/data ownership."
+        fi
+
+        if docker logs --since 30s os01 2>/dev/null | grep -Eq 'TimeoutException.*INTERNALUSERS|failed to load security configuration|Security not initialized'; then
+            log "Observed OpenSearch Security initialization lag in the latest 30s of os01 logs; continuing to monitor."
         fi
 
         now="$(date +%s)"
-        elapsed=$(( now - start ))
-        if (( elapsed >= timeout_s )); then
-            docker compose ps os01 || true
-            docker logs --tail 120 os01 || true
-            die "Timed out waiting for os01 to become healthy (${timeout_s}s)."
+        waited=$(( now - start ))
+        if (( waited - last_report >= 15 )); then
+            health_output="$(docker inspect os01 --format '{{json .State.Health.Log}}' 2>/dev/null || true)"
+            log "Health progress: ${waited}/${timeout_s}s, status=${status:-unknown}. Latest health output: ${health_output:0:300}"
+            docker compose ps os01 os02 os03 os04 os05 || true
+            last_report="${waited}"
+        fi
+
+        if (( waited >= timeout_s )); then
+            snapshot_opensearch_debug_state
+            die "Timed out waiting for os01 to become healthy (${timeout_s}s; last status=${status:-unknown})."
         fi
         sleep 5
     done
 }
 
+probe_admin_auth() {
+    local body_file
+    body_file="$(mktemp)"
+    LAST_PROBE_CODE="$(curl -ksS --connect-timeout 5 --max-time 20 \
+        -o "${body_file}" -w '%{http_code}' \
+        -u "admin:${OPENSEARCH_INITIAL_ADMIN_PASSWORD}" \
+        https://localhost:9200/_cat/nodes?pretty || true)"
+    LAST_PROBE_BODY="$(tr '\n' ' ' < "${body_file}" | sed -E 's/[[:space:]]+/ /g' | cut -c1-300)"
+    rm -f "${body_file}"
+    [[ "${LAST_PROBE_CODE}" == "200" ]]
+}
+
 wait_for_http_200_with_admin() {
     local timeout_s="${1:-180}"
-    local start now elapsed code
+    local start now waited consecutive=0 required=3 last_report=0 last_code="__unset__"
     start="$(date +%s)"
 
+    log "Waiting for stable admin authentication (timeout ${timeout_s}s, poll 3s, require ${required} consecutive HTTP 200 responses)..."
     while true; do
-        code="$(curl -ks -o /dev/null -w '%{http_code}' -u "admin:${OPENSEARCH_INITIAL_ADMIN_PASSWORD}" \
-            https://localhost:9200/_cat/nodes?pretty || true)"
-        if [[ "${code}" == "200" ]]; then
-            log "Admin auth probe succeeded (HTTP 200)."
+        if probe_admin_auth; then
+            consecutive=$(( consecutive + 1 ))
+            log "Admin auth result: HTTP 200 (${consecutive}/${required} consecutive)."
+            if (( consecutive >= required )); then
+                log "Admin authentication is stable."
+                return 0
+            fi
+        else
+            consecutive=0
+            if [[ "${LAST_PROBE_CODE}" != "${last_code}" ]]; then
+                log "Admin auth transition: HTTP ${LAST_PROBE_CODE:-000}. Body: ${LAST_PROBE_BODY:-<empty>}"
+                last_code="${LAST_PROBE_CODE}"
+            fi
+        fi
+
+        now="$(date +%s)"
+        waited=$(( now - start ))
+        if (( waited - last_report >= 15 )); then
+            log "Admin auth progress: ${waited}/${timeout_s}s, last HTTP ${LAST_PROBE_CODE:-000}."
+            docker compose ps os01 os02 os03 os04 os05 || true
+            last_report="${waited}"
+        fi
+        if (( waited >= timeout_s )); then
+            log "Admin auth did not stabilize within ${timeout_s}s (last HTTP ${LAST_PROBE_CODE:-000}). Capturing diagnostics."
+            snapshot_opensearch_debug_state
+            return 1
+        fi
+        sleep 3
+    done
+}
+
+wait_for_dashboards_ready() {
+    local timeout_s="${1:-240}"
+    local start now waited code state last_report=0 last_code="__unset__"
+    start="$(date +%s)"
+
+    log "Waiting for Dashboards HTTP readiness (timeout ${timeout_s}s, poll 5s)..."
+    while true; do
+        state="$(docker inspect dashboards --format '{{.State.Status}}' 2>/dev/null || true)"
+        code="$(curl -sS --connect-timeout 5 --max-time 15 -o /dev/null -w '%{http_code}' \
+            http://localhost:5601/ || true)"
+
+        if [[ "${state}" == "exited" || "${state}" == "dead" ]]; then
+            docker logs --tail 200 dashboards 2>/dev/null || true
+            die "Dashboards stopped before becoming ready (state=${state})."
+        fi
+        if [[ "${code}" =~ ^(200|302)$ ]]; then
+            log "Dashboards is ready (HTTP ${code})."
+            return 0
+        fi
+        if [[ "${code}" != "${last_code}" ]]; then
+            log "Dashboards readiness transition: HTTP ${code:-000}, container=${state:-absent}."
+            last_code="${code}"
+        fi
+
+        now="$(date +%s)"
+        waited=$(( now - start ))
+        if (( waited - last_report >= 15 )); then
+            log "Dashboards progress: ${waited}/${timeout_s}s, HTTP=${code:-000}, container=${state:-absent}."
+            docker logs --since 30s dashboards 2>/dev/null \
+                | grep -Ei 'error|warn|server running|ready|listening' | tail -20 || true
+            last_report="${waited}"
+        fi
+        if (( waited >= timeout_s )); then
+            docker compose ps dashboards || true
+            docker logs --tail 200 dashboards || true
+            die "Dashboards did not become HTTP-ready within ${timeout_s}s (last HTTP ${code:-000})."
+        fi
+        sleep 5
+    done
+}
+
+wait_for_green_cluster() {
+    local timeout_s="${1:-300}"
+    local start now waited response status previous_status="__unset__"
+    local active_shards unassigned initializing relocating pending last_report=0
+    start="$(date +%s)"
+
+    log "Waiting for cluster status=green (timeout ${timeout_s}s, poll 5s)..."
+    while true; do
+        response="$(curl -ksS --connect-timeout 5 --max-time 20 \
+            -u "admin:${OPENSEARCH_INITIAL_ADMIN_PASSWORD}" \
+            https://localhost:9200/_cluster/health?pretty || true)"
+        status="$(grep -o '"status"[[:space:]]*:[[:space:]]*"[a-z]*"' <<< "${response}" \
+            | cut -d'"' -f4 | head -1 || true)"
+
+        if [[ "${status}" != "${previous_status}" ]]; then
+            log "Cluster health transition: '${previous_status:-unknown}' -> '${status:-unavailable}'."
+            previous_status="${status}"
+        fi
+        if [[ "${status}" == "green" ]]; then
+            log "Cluster reached green status after $(( $(date +%s) - start ))s."
             return 0
         fi
 
         now="$(date +%s)"
-        elapsed=$(( now - start ))
-        if (( elapsed >= timeout_s )); then
-            die "Admin auth probe did not reach HTTP 200 within ${timeout_s}s (last HTTP ${code})."
+        waited=$(( now - start ))
+        if (( waited - last_report >= 15 || waited == 0 )); then
+            active_shards="$(grep -o '"active_shards"[[:space:]]*:[[:space:]]*[0-9]*' <<< "${response}" | grep -o '[0-9]*' | head -1 || true)"
+            unassigned="$(grep -o '"unassigned_shards"[[:space:]]*:[[:space:]]*[0-9]*' <<< "${response}" | grep -o '[0-9]*' | head -1 || true)"
+            initializing="$(grep -o '"initializing_shards"[[:space:]]*:[[:space:]]*[0-9]*' <<< "${response}" | grep -o '[0-9]*' | head -1 || true)"
+            relocating="$(grep -o '"relocating_shards"[[:space:]]*:[[:space:]]*[0-9]*' <<< "${response}" | grep -o '[0-9]*' | head -1 || true)"
+            pending="$(grep -o '"number_of_pending_tasks"[[:space:]]*:[[:space:]]*[0-9]*' <<< "${response}" | grep -o '[0-9]*' | head -1 || true)"
+            log "Green progress: ${waited}/${timeout_s}s, status=${status:-unknown}, active=${active_shards:-?}, unassigned=${unassigned:-?}, initializing=${initializing:-?}, relocating=${relocating:-?}, pending_tasks=${pending:-?}."
+            last_report="${waited}"
         fi
-        sleep 3
+
+        if (( waited >= timeout_s )); then
+            log "Cluster did not reach green within ${timeout_s}s; collecting shard allocation diagnostics."
+            curl -ksS -u "admin:${OPENSEARCH_INITIAL_ADMIN_PASSWORD}" \
+                'https://localhost:9200/_cat/shards?v&h=index,shard,prirep,state,unassigned.reason,node' || true
+            curl -ksS -u "admin:${OPENSEARCH_INITIAL_ADMIN_PASSWORD}" \
+                'https://localhost:9200/_cluster/allocation/explain?pretty' \
+                -H 'Content-Type: application/json' -d '{}' || true
+            snapshot_opensearch_debug_state
+            die "Cluster remained '${status:-unavailable}' with ${unassigned:-unknown} unassigned shards."
+        fi
+        sleep 5
     done
 }
 
@@ -123,70 +320,100 @@ set +a
 
 [[ -n "${OPENSEARCH_INITIAL_ADMIN_PASSWORD:-}" ]] || die "OPENSEARCH_INITIAL_ADMIN_PASSWORD is not set in ${OS_ENV_FILE}."
 
-log "Step 1/8: Reset OpenSearch project to zero state..."
+on_unhandled_error() {
+    local rc=$?
+    local line="${BASH_LINENO[0]:-unknown}"
+    trap - ERR
+    log "Unhandled failure at script line ${line} (exit ${rc}); capturing cluster state."
+    snapshot_opensearch_debug_state
+    exit "${rc}"
+}
+trap on_unhandled_error ERR
+
+log "Step 1/8 BEGIN: Reset OpenSearch project to zero state."
 bash ./restart-to-clear-cluster.sh
+log "Step 1/8 COMPLETE: Containers, generated data, certs, and old local image removed."
 
-log "Step 2/8: Regenerate OpenSearch certs and internal user hashes..."
+log "Step 2/8 BEGIN: Regenerate certificates and internal user hashes."
 bash ./opensearch_local_certificates_creator.sh
+log "Step 2/8 COMPLETE: Certificates and password hashes regenerated."
 
-log "Step 3/8: Build os01 image (shared by os01-os05)..."
+log "Step 3/8 BEGIN: Build os01 image (shared by os01-os05)."
 docker compose build os01
+log "Step 3/8 COMPLETE: OpenSearch image is available for all nodes."
 
-log "Step 3b/8: Ensure bind-mounted node data dirs are writable by uid 1000..."
+log "Step 3b/8 BEGIN: Ensure bind-mounted data directories are writable by uid 1000."
 fix_node_data_permissions
+log "Step 3b/8 COMPLETE: Data directory ownership and modes corrected."
 
-log "Step 4/8: Start OpenSearch nodes os01-os05..."
+log "Step 4/8 BEGIN: Start OpenSearch nodes os01-os05."
 docker compose up -d os01 os02 os03 os04 os05
+for node in os01 os02 os03 os04 os05; do
+    docker inspect "${node}" --format "${node}: state={{.State.Status}}, health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}" 2>/dev/null || true
+done
+log "Step 4/8 COMPLETE: All requested containers accepted by Docker; now monitoring readiness."
 
-log "Step 5/8: Wait for os01 healthcheck to pass..."
+log "Step 5/8 BEGIN: Wait for os01 healthcheck and report startup transitions."
 wait_for_os01_healthy 360
+log "Step 5/8 COMPLETE: os01 reports healthy."
 
-log "Step 6/8: Validate auth and auto-heal live security state if needed..."
-auth_code="$(curl -ks -o /dev/null -w '%{http_code}' -u "admin:${OPENSEARCH_INITIAL_ADMIN_PASSWORD}" \
-    https://localhost:9200/_cat/nodes?pretty || true)"
-
-if [[ "${auth_code}" != "200" ]]; then
-    log "Auth returned HTTP ${auth_code}; applying initial_api_calls.sh then recreating os01..."
+log "Step 6/8 BEGIN: Validate admin authentication and Security API state."
+if wait_for_http_200_with_admin 180; then
+    log "Auth was already usable with the configured .env password."
+else
+    log "Initial auth did not stabilize. Waiting for the Security API and applying live configuration idempotently."
     set -a
     # shellcheck disable=SC1091
     source .env
     set +a
-    bash ./initial_api_calls.sh
-    docker compose up -d --force-recreate os01
-    wait_for_os01_healthy 240
-    wait_for_http_200_with_admin 180
-else
-    log "Auth already healthy with .env admin password (HTTP 200)."
+    if ! bash ./initial_api_calls.sh; then
+        snapshot_opensearch_debug_state
+        die "initial_api_calls.sh could not repair the live security state."
+    fi
+    if ! wait_for_http_200_with_admin 240; then
+        snapshot_opensearch_debug_state
+        die "Security API updates completed, but admin password authentication remained unstable."
+    fi
 fi
+log "Step 6/8 COMPLETE: Admin authentication is stable."
 
-log "Step 7/8: Start dashboards after node/auth validation..."
+log "Step 7/8 BEGIN: Start OpenSearch Dashboards after node/auth validation."
 docker compose up -d dashboards
+wait_for_dashboards_ready 240
+log "Step 7/8 COMPLETE: Dashboards container is running and HTTP-ready."
 
-log "Step 8/8: Run final checks and tests..."
-
-# Check 1: compose status snapshot
+log "Step 8/8 BEGIN: Run final container, cluster, and auth checks."
 if ! docker compose ps os01 os02 os03 os04 os05 dashboards; then
     die "docker compose ps failed."
 fi
 
-# Check 2: cluster node count
-node_count="$(curl -ks -u "admin:${OPENSEARCH_INITIAL_ADMIN_PASSWORD}" https://localhost:9200/_cluster/health?pretty \
-    | grep -o '"number_of_nodes"[[:space:]]*:[[:space:]]*[0-9]*' | grep -o '[0-9]*' | head -1)"
-[[ "${node_count:-}" == "5" ]] || die "Expected number_of_nodes=5, got '${node_count:-unknown}'."
-
-# Check 3: cluster status
-cluster_status="$(curl -ks -u "admin:${OPENSEARCH_INITIAL_ADMIN_PASSWORD}" https://localhost:9200/_cluster/health?pretty \
-    | grep -o '"status"[[:space:]]*:[[:space:]]*"[a-z]*"' | cut -d'"' -f4 | head -1)"
-if [[ "${cluster_status}" != "green" && "${cluster_status}" != "yellow" ]]; then
-    die "Unexpected cluster status '${cluster_status:-unknown}'."
+wait_for_green_cluster 300
+health_response="$(curl -ksS --connect-timeout 5 --max-time 30 \
+    -u "admin:${OPENSEARCH_INITIAL_ADMIN_PASSWORD}" \
+    https://localhost:9200/_cluster/health?pretty || true)"
+node_count="$(grep -o '"number_of_nodes"[[:space:]]*:[[:space:]]*[0-9]*' <<< "${health_response}" \
+    | grep -o '[0-9]*' | head -1 || true)"
+cluster_status="$(grep -o '"status"[[:space:]]*:[[:space:]]*"[a-z]*"' <<< "${health_response}" \
+    | cut -d'"' -f4 | head -1 || true)"
+log "Final cluster response: status=${cluster_status:-unknown}, nodes=${node_count:-unknown}."
+[[ "${node_count:-}" == "5" ]] || {
+    snapshot_opensearch_debug_state
+    die "Expected number_of_nodes=5, got '${node_count:-unknown}'."
+}
+if [[ "${cluster_status}" != "green" ]]; then
+    snapshot_opensearch_debug_state
+    die "Cluster must be green before success, got '${cluster_status:-unknown}'."
 fi
 
-# Check 4: existing auth integration test
 if [[ -x "${AUTH_TEST_SCRIPT}" || -f "${AUTH_TEST_SCRIPT}" ]]; then
-    bash "${AUTH_TEST_SCRIPT}"
+    if ! bash "${AUTH_TEST_SCRIPT}"; then
+        snapshot_opensearch_debug_state
+        die "Authentication integration test failed."
+    fi
 else
     die "Missing auth test script at ${AUTH_TEST_SCRIPT}."
 fi
+log "Step 8/8 COMPLETE: Final checks and tests passed."
 
 log "SUCCESS: OpenSearch cluster raised from zero and validation tests passed."
 log "Cluster status=${cluster_status}, nodes=${node_count}"
