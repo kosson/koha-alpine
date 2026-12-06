@@ -36,6 +36,7 @@ SUITES=(
     "${TESTS_DIR}/test_phase5_supervision.sh"
     "${TESTS_DIR}/test_restart_integration.sh"
     "${TESTS_DIR}/test_authority_groupby_sqlmode_integration.sh"
+    "${TESTS_DIR}/test_opensearch_shared_image_static.sh"
     "${TESTS_DIR}/test_opensearch_os01_auth_integration.sh"
     "${TESTS_DIR}/test_alpine_startup_smoke.sh"
 )
@@ -51,6 +52,7 @@ SUITE_LABELS=(
     "Phase 5 guardrails      (OpenRC supervision and crond)"
     "Integration test        (Docker restart)"
     "Integration test        (authority SQL mode guard)"
+    "Static analysis         (OpenSearch shared image)"
     "Integration test        (OpenSearch os01 auth)"
     "Integration smoke       (Alpine startup/runtime)"
 )
