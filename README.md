@@ -212,12 +212,13 @@ continuing. Subsequent restarts skip this once the file exists. Set
 then render with no CSS/JS until you run `yarn build` yourself inside the
 container).
 
-Login defaults come from `env/.env`:
+Staff login credentials are configured separately from `KOHA_USER` and `KOHA_PASS`:
 
-1. Username: `KOHA_USER`
-2. Password: `KOHA_PASS`
+1. Username: `KOHA_ADMIN_USER`
+2. Password: `KOHA_ADMIN_PASS`
 
-By default is user `koha` and password `koha`.
+The initial defaults are `admin` / `admin123`. `KOHA_USER` and `KOHA_PASS` are not staff login credentials.
+Set both admin variables in `env/.env` before the first bootstrap when you need credentials other than the development defaults. For an existing initialized database, changing these environment values does not rotate the stored account password automatically.
 
 #### If you need to fully restart from zero later
 
@@ -379,12 +380,12 @@ and assumes pure `mod_cgi`-only serving; treat it as legacy/secondary.
 
 ### First Login
 
-By default, staff login uses values from `env/.env`:
+Staff login uses the superlibrarian values from `env/.env`:
 
-1. Username: `KOHA_USER` (commonly `koha`)
-2. Password: `KOHA_PASS`
+1. Username: `KOHA_ADMIN_USER` (default `admin`)
+2. Password: `KOHA_ADMIN_PASS` (default `admin123`)
 
-Use the staff interface at [http://localhost:8081](http://localhost:8081).
+`KOHA_USER` and `KOHA_PASS` are separate values and are not the staff login. Use the staff interface at [http://localhost:8081](http://localhost:8081).
 
 ### Access the Application
 
